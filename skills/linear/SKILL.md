@@ -52,7 +52,7 @@ Numbers are stable — other skills cite them. The line is the reminder; the nam
 22. **`grep blocks` on `relations list` drops `blocked by` rows** — read the table whole → `references/relations.md`
 23. **`statuses list` is cached** — pass `--no-cache` in every state resolution → `references/states.md`
 24. **In auto mode a write inside shell control flow is classifier-denied** — one Linear write per Bash call → `references/paging.md`
-25. **`issues list` returns 50 rows by default**, `--count-only` included — pass `--all` on pool-sized reads → `references/paging.md`
+25. **`issues list` returns 50 rows by default**, `--count-only` included, and so does an issue's `.children` — pass `--all`; read children by raw query → `references/paging.md`
 26. **A rate-limited answer is on STDERR with empty stdout** — never `2>/dev/null`; grep for `RATELIMITED` and wait → `references/paging.md`
 
 ## Command map

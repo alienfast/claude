@@ -16,6 +16,11 @@ result count landing exactly on 50 as truncation, never as the answer; the same 
 landing exactly on its `first:` cap (`/auto-prep`'s pool fetch documents the `pageInfo` loop that fixes it —
 `next-candidates.sh` runs it).
 
+An issue's `.children` is cut the same way: `issues get` and `relations list` each returned 50 of a 51-child epic's
+children, with no page marker (0.3.28, measured 2026-11-30). Read children by raw query,
+`children(first:250){pageInfo{hasNextPage} nodes{…}}`, and treat `hasNextPage: true` as a refusal, never as a short
+list.
+
 A bigger page is not free: Linear charges a connection for the page it asks for, whether or not rows fill it.
 `X-Complexity` for `epic-graph.sh`'s node query read 229 points with its four connections at the default page, 1,662
 with all four at `first:250`, and 341 with `children` alone at 250 (measured 2026-11-30 on a node whose other three

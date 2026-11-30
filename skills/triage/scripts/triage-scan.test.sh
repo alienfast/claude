@@ -74,6 +74,9 @@ done
 ck "--add-dir is passed" '--add-dir' "$ARGV"
 ckeq "--add-dir names the out dir as an absolute path" "$(cd "$OUT" && pwd -P)" "$(grep -A1 -Fx -- '--add-dir' "$ARGV" | tail -n 1)"
 ckeq "the proposal the stub returned was written" yes "$([ -s "$OUT/triage-proposals/TT-1.json" ] && echo yes || echo no)"
+# Measured 2026-11-30 on linear-cli 0.3.28: `issues get` and `relations list` each returned 50 of a 51-child epic's children, with no page marker.
+ckeq "the prompt reads an epic's children by raw query, with the page marker" yes "$(grep -qF -- 'children(first: 250) { pageInfo { hasNextPage }' "$ARGV" && echo yes || echo no)"
+ckeq "the prompt does not read an epic's children through the CLI's 50-row page" no "$(grep -qF -- 'jq .children' "$ARGV" && echo yes || echo no)"
 
 echo "== an unchanged row is scanned only under --include-unchanged =="
 OUT2="$ROOT/out2"; mkdir -p "$OUT2"; ARGV2="$ROOT/claude2.argv"
