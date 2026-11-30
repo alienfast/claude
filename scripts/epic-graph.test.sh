@@ -5,10 +5,14 @@
 # fetched), a child that is both descendant and blocker appearing once, dependents excluded from
 # members and listed in the boundary, `related` found in both storage directions and de-duplicated
 # internally, terminal outside issues dropped from the boundary (by state type AND by name), the
-# non-epic and missing-root refusals, the fail-closed exit on an unreadable node, and --ids.
+# non-epic and missing-root refusals, the fail-closed exit on an unreadable node, the fail-closed
+# exit on a walked node whose connection runs past one page (and no refusal for a boundary node,
+# which is read for its title and state only), the page size and page marker in the node query,
+# and --ids.
 #
-# Isolation: linear-cli is a PATH shim dispatching on the `id=` variable and logging every fetch;
-# HOME points at an empty dir so the script's cargo-bin PATH prepend cannot resurrect the real CLI.
+# Isolation: linear-cli is a PATH shim dispatching on the `id=` variable and logging every fetch
+# and its arguments; HOME points at an empty dir so the script's cargo-bin PATH prepend cannot
+# resurrect the real CLI.
 set -uo pipefail
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/epic-graph.sh"
@@ -33,7 +37,8 @@ mkdir -p "$FIX" "$WORK/bin" "$WORK/home"
 node() {
   local parent='null'
   [ "$7" != "null" ] && parent="{\"identifier\":\"$7\"}"
-  printf '{"data":{"issue":{"identifier":"%s","title":"%s","state":{"name":"%s","type":"%s"},"team":{"key":"%s"},"labels":{"nodes":%s},"parent":%s,"children":{"nodes":%s},"relations":{"nodes":%s},"inverseRelations":{"nodes":%s}}}}\n' \
+  local last='"pageInfo":{"hasNextPage":false}'
+  printf '{"data":{"issue":{"identifier":"%s","title":"%s","state":{"name":"%s","type":"%s"},"team":{"key":"%s"},"labels":{'"$last"',"nodes":%s},"parent":%s,"children":{'"$last"',"nodes":%s},"relations":{'"$last"',"nodes":%s},"inverseRelations":{'"$last"',"nodes":%s}}}}\n' \
     "$1" "$2" "$3" "$4" "$5" "$6" "$parent" "$8" "$9" "${10}" > "$FIX/$1.json"
 }
 kids() { local out="[" sep=""; for c in "$@"; do out="$out$sep{\"identifier\":\"$c\"}"; sep=","; done; printf '%s]' "$out"; }
@@ -58,14 +63,32 @@ node OT-2 "reviewed dependent" "In Review" started OT '[]' null '[]' '[]' "[$(in
 node OT-3 "outside related"   Backlog backlog   OT '[]' null '[]' "[$(rel related EP-4)]" '[]'
 # EP-9: an epic whose child cannot be fetched (the shim errors on EP-FAIL) — fail closed.
 node EP-9 "broken epic"       Planned unstarted EP '[{"name":"epic"}]' null "$(kids EP-FAIL)" '[]' '[]'
+# more_pages <ID> <connection> — mark a fixture's connection as having a further page.
+more_pages() {
+  jq -c --arg c "$2" '.data.issue[$c].pageInfo = {hasNextPage: true}' "$FIX/$1.json" > "$FIX/$1.json.tmp" && mv "$FIX/$1.json.tmp" "$FIX/$1.json"
+}
+# EP-50: an epic whose children run past one page — the 51st child and everything under it would silently leave the scope.
+node EP-50 "paged epic"       Planned unstarted EP '[{"name":"epic"}]' null "$(kids EP-5)" '[]' '[]'
+more_pages EP-50 children
+# EP-60: an epic that blocks an outside issue whose own relations run past one page.
+node EP-60 "epic with a busy dependent" Planned unstarted EP '[{"name":"epic"}]' null '[]' "[$(rel blocks OT-60)]" '[]'
+node OT-60 "busy outside dependent" Planned unstarted OT '[]' null '[]' '[]' "[$(inv blocks EP-60)]"
+more_pages OT-60 inverseRelations
+# EP-70: an epic whose child is blocked by a cross-team issue whose blockers run past one page.
+node EP-70 "epic with a paged blocker" Planned unstarted EP '[{"name":"epic"}]' null "$(kids EP-71)" '[]' '[]'
+node EP-71 "blocked child"    Planned unstarted EP '[]' EP-70 '[]' '[]' "[$(inv blocks XT-70)]"
+node XT-70 "paged blocker"    Backlog backlog   XT '[]' null '[]' "[$(rel blocks EP-71)]" '[]'
+more_pages XT-70 inverseRelations
 
 cat > "$WORK/bin/linear-cli" <<EOF
 #!/bin/bash
 FIX="$FIX"
 LOG="$WORK/fetch.log"
+ARGS="$WORK/args.log"
 id=""
 for a in "\$@"; do case "\$a" in id=*) id="\${a#id=}" ;; esac; done
 printf '%s\n' "\$id" >> "\$LOG"
+printf '%s\n' "\$*" >> "\$ARGS"
 case "\$id" in
   EP-FAIL) exit 1 ;;
 esac
@@ -78,6 +101,7 @@ chmod +x "$WORK/bin/linear-cli"
 run() { # run <outfile> <args...> — stdout to <outfile>, stderr to <outfile>.err, echoes exit code
   local out="$1"; shift
   : > "$WORK/fetch.log"
+  : > "$WORK/args.log"
   HOME="$WORK/home" PATH="$WORK/bin:$PATH" "$SCRIPT" "$@" > "$out" 2> "$out.err"
   echo "$?"
 }
@@ -138,6 +162,27 @@ rc=$(run "$OUT6" EP-9)
 ck "unreadable node: exit 2 (fail closed)" "2" "$rc"
 ck "unreadable node: nothing on stdout" "0" "$(wc -c < "$OUT6" | tr -d ' ')"
 ck_has "unreadable node: names the node and its kind" "could not fetch EP-FAIL (reached as descendant)" "$OUT6.err"
+
+# ---- a connection that runs past one page ----
+OUT8="$WORK/paged.json"
+rc=$(run "$OUT8" EP-50)
+ck "paged children: exit 2 (fail closed)" "2" "$rc"
+ck "paged children: nothing on stdout" "0" "$(wc -c < "$OUT8" | tr -d ' ')"
+ck_has "paged children: names the node, its kind and the connection" "EP-50 (reached as root) holds more than 250 children" "$OUT8.err"
+ck "paged children: not retried, and its first page is not walked" "1" "$(grep -c . "$WORK/fetch.log")"
+ck "the node query asks every connection for a full page" "4" "$(sed -n '1p' "$WORK/args.log" | grep -o '(first:250)' | grep -c .)"
+# The refusal reads the marker, and an answer without one reads as whole: a query that stops asking for it restores the silent cut.
+ck "the node query asks every connection for its page marker" "4" "$(sed -n '1p' "$WORK/args.log" | grep -o 'pageInfo{hasNextPage}' | grep -c .)"
+
+OUT9="$WORK/pagedblocker.json"
+rc=$(run "$OUT9" EP-70)
+ck "paged blocker: exit 2 (fail closed)" "2" "$rc"
+ck_has "paged blocker: names the node, its kind and the connection" "XT-70 (reached as blocker) holds more than 250 inverseRelations" "$OUT9.err"
+
+OUT10="$WORK/busy.json"
+rc=$(run "$OUT10" EP-60)
+ck "paged boundary node: exit 0 (read for its title and state only)" "0" "$rc"
+ck "paged boundary node: still in the boundary report" '["OT-60"]' "$(j "$OUT10" '[.boundary.dependents_outside[].identifier]')"
 
 OUT7="$WORK/badid.json"
 rc=$(run "$OUT7" foo)

@@ -36,10 +36,12 @@
 # de-duplicated across their two storage directions.
 #
 # Fail closed: a graph is printed whole or not at all — one unreadable node exits 2 with nothing
-# on stdout, because a partial membership silently narrows a fleet's scope.
+# on stdout, because a partial membership silently narrows a fleet's scope. A walked node whose
+# children, relations or labels run past the one page this script reads is unreadable in that
+# sense: Linear cuts a connection short without saying so, and the cut is a subtree.
 #
 # Exit codes: 0 success; 1 usage / root not found / root lacks `epic`; 2 a node could not be
-# fetched after retries; 3 missing dependency.
+# fetched after retries, or holds more than one page of a connection; 3 missing dependency.
 #
 # Read-only — no Linear writes.
 
@@ -89,14 +91,19 @@ MAX_NODES=500
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
 
-Q='query($id:String!){issue(id:$id){identifier title state{name type} team{key} labels{nodes{name}} parent{identifier} children{nodes{identifier}} relations{nodes{type relatedIssue{identifier}}} inverseRelations{nodes{type issue{identifier}}}}}'
+# Linear answers a connection 50 nodes at a time unless asked for more, and marks nothing when it cuts one short: an epic's 51st child left the graph with
+# every issue under it. Each connection is asked for the API's largest page (linear skill gotcha 25) with its page marker, which fetch_node reads.
+PAGE=250
+Q='query($id:String!){issue(id:$id){identifier title state{name type} team{key} labels(first:'"$PAGE"'){pageInfo{hasNextPage} nodes{name}} parent{identifier} children(first:'"$PAGE"'){pageInfo{hasNextPage} nodes{identifier}} relations(first:'"$PAGE"'){pageInfo{hasNextPage} nodes{type relatedIssue{identifier}}} inverseRelations(first:'"$PAGE"'){pageInfo{hasNextPage} nodes{type issue{identifier}}}}}'
 
 # fetch_node <ID> — writes the normalized node to $tmpdir/n.<ID>.json, or touches missing.<ID> /
 # fail.<ID>. A missing issue answers with linear-cli's own error envelope (`Entity not found`,
 # exit 2), distinct from the `{"errors":…}` GraphQL envelope and from an empty rate-limited
-# response, so it is recognized on the first attempt and never retried.
+# response, so it is recognized on the first attempt and never retried. A node with a further
+# page of any connection also gets paged.<ID> naming them, beside its node file: whether that is
+# fatal depends on how the node was reached, which check_fetched knows.
 fetch_node() {
-  local id="$1" out attempt
+  local id="$1" out attempt paged
   for attempt in 1 2 3; do
     out=$(linear-cli api query -q -o json -v id="$id" "$Q" 2>/dev/null) || true
     if printf '%s' "$out" | grep -q 'Entity not found'; then
@@ -104,6 +111,12 @@ fetch_node() {
       return 0
     fi
     if [ -n "$out" ] && printf '%s' "$out" | jq -e '.data.issue != null' >/dev/null 2>&1; then
+      paged=$(printf '%s' "$out" | jq -r '
+        .data.issue as $i
+        | ["labels", "children", "relations", "inverseRelations"]
+        | map(select($i[.].pageInfo.hasNextPage == true))
+        | join(", ")' 2>/dev/null) || paged=""
+      if [ -n "$paged" ]; then printf '%s\n' "$paged" > "$tmpdir/paged.$id"; fi
       # A normalization failure is a fetch failure: an empty node file would read as a labelless,
       # childless issue and silently narrow the graph.
       if ! printf '%s' "$out" | jq -c --argjson tn "$TERMINAL_NAMES" --argjson tt "$TERMINAL_TYPES" '
@@ -146,6 +159,11 @@ check_fetched() {
       exit 1
     fi
     echo "ERROR: $id (reached as $kind from the graph) does not exist or is not readable — refusing to print a partial graph" >&2
+    exit 2
+  fi
+  # A boundary node is read for its title and state only, so a cut connection there costs the report nothing.
+  if [ "$kind" != "boundary" ] && [ -e "$tmpdir/paged.$id" ]; then
+    echo "ERROR: $id (reached as $kind) holds more than $PAGE $(cat "$tmpdir/paged.$id") — this script reads one page, so it refuses to print a partial graph" >&2
     exit 2
   fi
 }
