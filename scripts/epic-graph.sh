@@ -92,9 +92,10 @@ tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
 
 # Linear answers a connection 50 nodes at a time unless asked for more, and marks nothing when it cuts one short: an epic's 51st child left the graph with
-# every issue under it. Each connection is asked for the API's largest page (linear skill gotcha 25) with its page marker, which fetch_node reads.
-PAGE=250
-Q='query($id:String!){issue(id:$id){identifier title state{name type} team{key} labels(first:'"$PAGE"'){pageInfo{hasNextPage} nodes{name}} parent{identifier} children(first:'"$PAGE"'){pageInfo{hasNextPage} nodes{identifier}} relations(first:'"$PAGE"'){pageInfo{hasNextPage} nodes{type relatedIssue{identifier}}} inverseRelations(first:'"$PAGE"'){pageInfo{hasNextPage} nodes{type issue{identifier}}}}}'
+# every issue under it. Every connection carries its page marker, which fetch_node reads. Only children asks for the API's largest page: Linear charges a
+# page by its size whether or not rows fill it, and children is the connection that has outgrown the default (linear skill gotcha 25 has the measurement).
+CHILD_PAGE=250
+Q='query($id:String!){issue(id:$id){identifier title state{name type} team{key} labels{pageInfo{hasNextPage} nodes{name}} parent{identifier} children(first:'"$CHILD_PAGE"'){pageInfo{hasNextPage} nodes{identifier}} relations{pageInfo{hasNextPage} nodes{type relatedIssue{identifier}}} inverseRelations{pageInfo{hasNextPage} nodes{type issue{identifier}}}}}'
 
 # fetch_node <ID> — writes the normalized node to $tmpdir/n.<ID>.json, or touches missing.<ID> /
 # fail.<ID>. A missing issue answers with linear-cli's own error envelope (`Entity not found`,
@@ -163,7 +164,7 @@ check_fetched() {
   fi
   # A boundary node is read for its title and state only, so a cut connection there costs the report nothing.
   if [ "$kind" != "boundary" ] && [ -e "$tmpdir/paged.$id" ]; then
-    echo "ERROR: $id (reached as $kind) holds more than $PAGE $(cat "$tmpdir/paged.$id") — this script reads one page, so it refuses to print a partial graph" >&2
+    echo "ERROR: $id (reached as $kind) holds a further page of $(cat "$tmpdir/paged.$id") — this script reads one page of each connection, so it refuses to print a partial graph" >&2
     exit 2
   fi
 }

@@ -168,16 +168,18 @@ OUT8="$WORK/paged.json"
 rc=$(run "$OUT8" EP-50)
 ck "paged children: exit 2 (fail closed)" "2" "$rc"
 ck "paged children: nothing on stdout" "0" "$(wc -c < "$OUT8" | tr -d ' ')"
-ck_has "paged children: names the node, its kind and the connection" "EP-50 (reached as root) holds more than 250 children" "$OUT8.err"
+ck_has "paged children: names the node, its kind and the connection" "EP-50 (reached as root) holds a further page of children" "$OUT8.err"
 ck "paged children: not retried, and its first page is not walked" "1" "$(grep -c . "$WORK/fetch.log")"
-ck "the node query asks every connection for a full page" "4" "$(sed -n '1p' "$WORK/args.log" | grep -o '(first:250)' | grep -c .)"
+ck "the node query asks children for the API's largest page" "1" "$(sed -n '1p' "$WORK/args.log" | grep -o 'children(first:250)' | grep -c .)"
+# A page is charged by its size, so a connection that fits the default page keeps it and carries only the marker.
+ck "no other connection asks for a page" "1" "$(sed -n '1p' "$WORK/args.log" | grep -o '(first:' | grep -c .)"
 # The refusal reads the marker, and an answer without one reads as whole: a query that stops asking for it restores the silent cut.
 ck "the node query asks every connection for its page marker" "4" "$(sed -n '1p' "$WORK/args.log" | grep -o 'pageInfo{hasNextPage}' | grep -c .)"
 
 OUT9="$WORK/pagedblocker.json"
 rc=$(run "$OUT9" EP-70)
 ck "paged blocker: exit 2 (fail closed)" "2" "$rc"
-ck_has "paged blocker: names the node, its kind and the connection" "XT-70 (reached as blocker) holds more than 250 inverseRelations" "$OUT9.err"
+ck_has "paged blocker: names the node, its kind and the connection" "XT-70 (reached as blocker) holds a further page of inverseRelations" "$OUT9.err"
 
 OUT10="$WORK/busy.json"
 rc=$(run "$OUT10" EP-60)

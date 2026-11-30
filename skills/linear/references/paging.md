@@ -16,11 +16,18 @@ result count landing exactly on 50 as truncation, never as the answer; the same 
 landing exactly on its `first:` cap (`/auto-prep`'s pool fetch documents the `pageInfo` loop that fixes it —
 `next-candidates.sh` runs it).
 
+A bigger page is not free: Linear charges a connection for the page it asks for, whether or not rows fill it.
+`X-Complexity` for `epic-graph.sh`'s node query read 229 points with its four connections at the default page, 1,662
+with all four at `first:250`, and 341 with `children` alone at 250 (measured 2026-11-30 on a node whose other three
+connections fit the default page either way). At 1,662 the hourly 3,000,000 points are spent before the 2,500 requests
+are. Raise the page only on the connection that overflows, and ask every connection for `pageInfo{hasNextPage}`, so a
+cut on the rest is refused instead of read as the whole list.
+
 ## Gotcha 26 — a rate-limited answer is invisible behind `2>/dev/null`
 
 linear-cli puts the whole error envelope on STDERR and leaves stdout empty. Linear's window is per USER: 2,500
-requests/hour on an API key (`X-RateLimit-Requests-Remaining` rides on every response; the complexity budget is never
-the constraint), shared by every session, script and launchd job on the machine. Spent, the API answers HTTP 400 with
+requests/hour on an API key (`X-RateLimit-Requests-Remaining` rides on every response; the complexity budget beside it
+binds only once pages grow, gotcha 25), shared by every session, script and launchd job on the machine. Spent, the API answers HTTP 400 with
 `extensions.code: "RATELIMITED"`, which `-o json` relays as a `{"code":4,"details":{"errors":[…]}}` envelope on stderr
 and table mode as `Error: HTTP 400 Bad Request: Rate limit exceeded. Only 2500 requests are allowed per 1 hour`. A
 capture that discards stderr reads that as an empty page or a missing issue, and a 2-second retry cannot help against
