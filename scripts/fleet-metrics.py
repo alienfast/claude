@@ -177,8 +177,8 @@ HOLD_TICK = re.compile(r"^[ \t]*AUTO-CONTINUE: no pick\b[^\n]*?(PLANNED-HOLD|BLO
 # beside `held`, never folded into it.
 NOPICK_TICK = re.compile(r"^[ \t]*AUTO-CONTINUE: no pick\b", re.M)
 # next-candidates.sh's clause under --backlog-fallback when Backlog is as empty as the gated column: the pool ran out. Matched on
-# its core, not the whole clause: the one tick seen paraphrasing the note kept this phrase, and one such tick among verbatim ones
-# otherwise defeats every-tick `pool_ran_out` (2026-11-22, 1 of 56 ticks). "nothing further pickable" is a different state.
+# its core, not the whole clause, so a paraphrase that keeps this phrase still proves the drain (2026-11-22, 1 of 56 ticks); one
+# that drops it proves nothing and hold_gauge leaves it out of the proof. "nothing further pickable" is a different state.
 BACKLOG_EMPTY_TICK = re.compile(r"Backlog has nothing pickable either")
 # The count every PLANNED-HOLD note states (since the 2026-08-28 stage gate), zero included. /auto sometimes abbreviates the note
 # and drops it, so an absent count proves nothing; a stated one does, either way.
@@ -698,6 +698,11 @@ def scan_transcript(path, agg, agent_type="main", description=""):
                         agg["wakeup_stops"] += 1
                         if t:
                             agg["stop_times"].append(t)
+                    elif t and agent_type == "main":
+                        try:
+                            agg["wakeup_arms"].append((t, float(inp.get("delaySeconds"))))
+                        except (TypeError, ValueError):
+                            pass
             elif b.get("type") == "tool_result":
                 use = pending.pop(b.get("tool_use_id"), None)
                 if not use:
@@ -843,10 +848,12 @@ def hold_gauge(agg, deadline):
     past which a quiet session is wound down rather than holding. Returns hours, tick count, ticks per kind, how many ticks said
     Backlog had nothing pickable either (the `backlog` fallback's own clause), whether the pool ran out, the most Backlog
     candidates any PLANNED-HOLD tick said were waiting behind the gate, and the intervals. The pool ran out when every PLANNED-HOLD
-    tick proved Backlog dry — that clause, or a stated count of zero, which a session launched without `backlog` prints in its
-    place. A tick whose note was abbreviated states neither and proves nothing. A BLOCKED-HOLD tick is a by-design wait on a
-    sibling's in-flight issue and prints neither, so it neither proves nor contradicts the drain (2026-10-26: one such tick per
-    session on an empty pool read as a mixed launch twice)."""
+    tick that stated Backlog's state proved it dry — that clause, or a stated count of zero, which a session launched without
+    `backlog` prints in its place — and at least one did. A tick whose note was abbreviated or paraphrased states neither, so it
+    neither proves nor contradicts the drain: counting it against the proof fired the mixed-launch flag on two `backlog` sessions
+    whose every stating tick said Backlog was dry (2026-11-25: 4 of 62 ticks, each in different words). A BLOCKED-HOLD tick is
+    a by-design wait on a sibling's in-flight issue and prints neither, so it too neither proves nor contradicts the drain
+    (2026-10-26: one such tick per session on an empty pool read as a mixed launch twice)."""
     ticks = sorted(agg["hold_ticks"], key=lambda tick: tick[0])
     events = sorted([(t, 0, None) for t in agg["outcome_times"]]
                     + [(t, 1, (kind, empty, waiting)) for t, kind, (empty, waiting) in ticks], key=lambda e: e[:2])
@@ -873,7 +880,7 @@ def hold_gauge(agg, deadline):
         cur[1] = max(agg["last"] or cur[2][-1][0], cur[2][-1][0])
         spans.append(cur)
     intervals, kinds, n_ticks, n_empty, seconds = [], Counter(), 0, 0, 0.0
-    planned_dry, waiting_max = 0, None
+    planned_dry, planned_stating, waiting_max = 0, 0, None
     for start, end, span_ticks in spans:
         if deadline is not None:
             end = min(end, deadline)
@@ -886,19 +893,21 @@ def hold_gauge(agg, deadline):
                 n_ticks += 1
                 n_empty += empty
                 kinds[kind] += 1
-                if kind == "PLANNED-HOLD":
+                if kind == "PLANNED-HOLD" and (empty or waiting is not None):
+                    planned_stating += 1
                     planned_dry += empty or waiting == 0
                     if waiting is not None:
                         waiting_max = max(waiting_max or 0, waiting)
-    planned = kinds["PLANNED-HOLD"]
     return {"hours": seconds / 3600, "ticks": n_ticks, "backlog_empty_ticks": n_empty, "kinds": dict(kinds),
-            "pool_ran_out": planned > 0 and planned_dry == planned, "backlog_waiting_max": waiting_max,
+            "pool_ran_out": planned_stating > 0 and planned_dry == planned_stating, "backlog_waiting_max": waiting_max,
             "intervals": intervals}
 
 
 def new_agg():
     return {
         "first": None, "last": None, "tool_calls": 0, "wakeups": 0, "wakeup_stops": 0,
+        # (time, delaySeconds) per main-loop ScheduleWakeup that armed a wakeup rather than stopping the loop.
+        "wakeup_arms": [],
         "loop_firings": 0, "human_prompts": 0, "terminal_tags": 0, "dangling": 0, "linear_ratelimited": 0,
         "api_errors": Counter(), "api_error_lanes": Counter(), "api_error_times": [],
         # Main-loop foreground Bash calls of LONG_FOREGROUND_S or more, and how many of them ran to the tool's timeout ceiling.
@@ -1085,6 +1094,21 @@ def _ended_loop_by(agg, when, grace_s=120):
     return any((when - st).total_seconds() >= -grace_s for st in agg["stop_times"])
 
 
+def _scheduled_wait(agg, silence, lead_s=300, grace_s=180):
+    """Is this silence a wakeup the session armed itself, ending on time?
+
+    A held /auto session arms ScheduleWakeup(1800) at the end of each no-pick tick and goes dark until it fires, so its tick
+    gaps sit just over the 1800s silence floor, and two held sessions on that cadence cluster as a stall group (2026-11-25:
+    armed 07:34:01 and 07:35:01, fired 08:05:00 and 08:06:00, read as a recovered cutoff and a "size nothing" banner). The
+    silence must open within `lead_s` of the arm — the turn's closing text and loop-boundary rows trail the call — and end by
+    the armed delay plus `grace_s`: the scheduler fires on the minute, measured 59s past the delay on both sessions. A wait
+    that ends later than that is the session failing to come back, which stays a stall candidate.
+    """
+    start, end, _ = silence
+    return any(0 <= (start - armed).total_seconds() <= lead_s and (end - armed).total_seconds() <= delay + grace_s
+               for armed, delay in agg["wakeup_arms"])
+
+
 def _hit_limit_by(agg, when):
     """Had the harness already refused this session on an allowance by `when`?
 
@@ -1138,7 +1162,9 @@ def quota_stalls(sessions, cluster_s=120, min_silence_s=1800):
     for s in sessions:
         if not s["agg"]["last"]:
             continue
-        sils = all_silences(s["agg"], min_silence_s)
+        # A silence that is the session's own armed wakeup, fired on time, is a hold tick's wait: dropped before the longest is
+        # chosen, so a real stall elsewhere in a held session's run is still found.
+        sils = [x for x in all_silences(s["agg"], min_silence_s) if not _scheduled_wait(s["agg"], x)]
         # Anchored stalls are found by the limit message, not by duration, so they need the unfiltered
         # gap list — 60s keeps out the ordinary tick without imposing a duration judgement.
         sils_any = all_silences(s["agg"], 60)
@@ -3911,7 +3937,7 @@ def main():
                      f"is at most the wait on those picks (compare each one's Linear createdAt with the drain time)."))
         # The mid-run hold: >=1h in PLANNED-HOLD / BLOCKED-HOLD while a sibling landed ships inside the hold intervals. A fleet
         # launched with mixed `backlog` tokens produces it, and neither idle% nor the drained-early flag can see it. Not a hold
-        # whose every PLANNED-HOLD tick said Backlog had nothing pickable either (hold_gauge's `pool_ran_out`): next-candidates.sh
+        # whose every stating PLANNED-HOLD tick said Backlog had nothing pickable either (hold_gauge's `pool_ran_out`): next-candidates.sh
         # prints that clause only under the fallback, so the ticks themselves prove the token (the ledger's `backlog` does not
         # survive the next launch), and the hold is the pool running out — the landings inside it are siblings finishing in-flight
         # work, and the hours already sit in `held` and idle% (2026-10-20: four `backlog` sessions on an empty pool, three flags,

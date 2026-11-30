@@ -2199,6 +2199,40 @@ runh
 ck "holds: a paraphrased tick still proves Backlog empty" "4 4" "$(qh "' '.join(str([s for s in d['sessions'] if s['run_key']=='1cc250ad'][0]['held'][k]) for k in ('ticks','backlog_empty_ticks'))")"
 ck "holds: the pool read as run out with a paraphrased tick" "True" "$(qh "[s for s in d['sessions'] if s['run_key']=='1cc250ad'][0]['held']['pool_ran_out']")"
 ck_lacks "holds: no mixed-launch flag for a paraphrased tick on an empty pool" "held 10.1h while siblings landed" "$MDH"
+# A tick that drops both the clause and the count: the whole text block session 04fc2b62 emitted at 2026-11-26T03:27:48Z
+# (tick-abbreviated-04fc2b62.json, snapshotted verbatim), whose prose says "nothing startable" and whose outcome line stops at
+# "36 need the keeper)". It states nothing about Backlog, so it is left out of the proof rather than counted against it: four
+# such ticks among 58 stating ones fired the mixed-launch flag on two `backlog` sessions whose pool had run out.
+reblock() { # reblock <src> <first|all>: replace the first tick's text block, or every tick's, with the abbreviated one
+  python3 - "$1" "$WORK/projects/$MH/1cc250ad-0000.jsonl" "$FIXH/tick-abbreviated-04fc2b62.json" "$2" <<'MK_ABBREVIATED'
+import json, sys
+src, dest, block_file, which = sys.argv[1:5]
+text = json.load(open(block_file))
+lines = open(src).readlines()
+def is_tick(line):
+    rec = json.loads(line) if "AUTO-CONTINUE: no pick" in line else {}
+    return rec.get("type") == "assistant" and isinstance(rec.get("message", {}).get("content"), list)
+ticks = [i for i, line in enumerate(lines) if is_tick(line)]
+for i in ticks[:1] if which == "first" else ticks:
+    rec = json.loads(lines[i])
+    for block in rec["message"]["content"]:
+        if block.get("type") == "text" and "AUTO-CONTINUE: no pick" in block["text"]:
+            block["text"] = text
+    lines[i] = json.dumps(rec, ensure_ascii=False) + "\n"
+open(dest, "w").write("".join(lines))
+MK_ABBREVIATED
+}
+reblock "$WORK/holds-empty.jsonl" first
+runh
+ck "holds: an abbreviated tick among empty-Backlog ticks" "4 3" "$(qh "' '.join(str([s for s in d['sessions'] if s['run_key']=='1cc250ad'][0]['held'][k]) for k in ('ticks','backlog_empty_ticks'))")"
+ck "holds: the pool read as run out with an abbreviated tick" "True" "$(qh "[s for s in d['sessions'] if s['run_key']=='1cc250ad'][0]['held']['pool_ran_out']")"
+ck_lacks "holds: no mixed-launch flag for an abbreviated tick on an empty pool" "held 10.1h while siblings landed" "$MDH"
+# Every tick abbreviated proves nothing either way: no stating tick, no proof, and the landing inside the hold still flags.
+reblock "$WORK/holds-empty.jsonl" all
+runh
+ck "holds: every tick abbreviated counts no clause" "4 0" "$(qh "' '.join(str([s for s in d['sessions'] if s['run_key']=='1cc250ad'][0]['held'][k]) for k in ('ticks','backlog_empty_ticks'))")"
+ck "holds: no stating tick is no proof" "False" "$(qh "[s for s in d['sessions'] if s['run_key']=='1cc250ad'][0]['held']['pool_ran_out']")"
+ck_has "holds: the flag stands when no tick stated Backlog's state" "held 10.1h while siblings landed 1 ship(s)" "$MDH"
 cp "$FIXH/1cc250ad-0000.jsonl" "$WORK/projects/$MH/"
 # A launch with no `backlog` anywhere (2026-10-28, BFP): every tick replaced by a line session a4bff3f6 emitted, snapshotted
 # verbatim, and the sibling's ledger stripped of the token. Its sessions held behind 2 candidates their own fleet had filed,
@@ -3129,6 +3163,54 @@ cells = lambda l: [c.strip() for c in l.strip().strip('|').split('|')]
 lines = open(sys.argv[1], encoding='utf-8').read().splitlines()
 col = cells(next(l for l in lines if l.startswith('| fleet start'))).index('ceil%')
 print(cells(next(l for l in lines if l.startswith('| 2026-11-13 00:00')))[col])" "$MD36")"
+
+# ---- 37. a held session's own wakeup, fired on time, is not a quota stall, from the 2026-11-25 basefund fleet ----
+# fixtures/fleet-metrics-hold-wakeups/ holds REAL records of two `backlog` sessions from their 07:33Z hold iteration to their
+# deadline stop: harness bookkeeping rows dropped, long tool results and injected skill bodies trimmed, addresses replaced. Each
+# tick ends ScheduleWakeup(1800) — armed 07:34:01 and 07:35:01, fired 08:05:00 and 08:06:00 — and the two ~31-minute gaps, just
+# over the 1800s silence floor, clustered as a recovered stall that printed "size nothing on this run".
+FIX37="$(cd "$(dirname "$0")" && pwd)/fixtures/fleet-metrics-hold-wakeups"
+CK37="$WORK/checkout37"
+mkdir -p "$CK37/tmp"
+git -C "$CK37" init -q 2>/dev/null
+git -C "$CK37" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "init"
+M37="$(git -C "$CK37" rev-parse --show-toplevel | sed 's/[^A-Za-z0-9]/-/g')"
+mkdir -p "$WORK/projects/$M37"
+cp "$FIX37"/auto-state-*.json "$CK37/tmp/"
+echo '{"deadline_epoch": 1795681643, "deadline": "2026-11-26 02:27 CST"}' > "$CK37/tmp/fleet-deadline-team.json"
+J37="$WORK/out37.json"; MD37="$WORK/out37.md"
+q37() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print($1)" "$J37"; }
+run37() {
+  CLAUDE_PROJECTS_DIR="$WORK/projects" "$SCRIPT" --checkout "$CK37" --sessions 8aab5772,c5181d08 --no-record --json > "$J37" 2>/dev/null
+  CLAUDE_PROJECTS_DIR="$WORK/projects" "$SCRIPT" --checkout "$CK37" --sessions 8aab5772,c5181d08 --no-record > "$MD37" 2>&1
+}
+cp "$FIX37"/8aab5772-0000.jsonl "$FIX37"/c5181d08-0000.jsonl "$WORK/projects/$M37/"
+run37
+ck "wakeup wait: both held sessions measured" "2" "$(q37 "len(d['sessions'])")"
+ck "wakeup wait: on-time wakeups form no stall group" "0" "$(q37 "len(d['windows']['quota_stall_groups'])")"
+ck_lacks "wakeup wait: no stall fingerprint in the report" "quota-stall fingerprint" "$MD37"
+# The same records with every row from 08:00Z on moved two hours later: the wakeups armed at 07:34/07:35 now come back 2.5h
+# after the arm, far past their 1800s, which is a session failing to return — still a stall candidate, still clustered.
+for run in 8aab5772 c5181d08; do
+  python3 - "$FIX37/$run-0000.jsonl" "$WORK/projects/$M37/$run-0000.jsonl" <<'MK_LATE_FIRE'
+import json, sys
+from datetime import datetime, timedelta
+src, dest = sys.argv[1:3]
+out = []
+for line in open(src):
+    rec = json.loads(line)
+    t = rec.get("timestamp")
+    if t and t >= "2026-11-26T08:00:00":
+        moved = datetime.strptime(t, "%Y-%m-%dT%H:%M:%S.%fZ") + timedelta(hours=2)
+        rec["timestamp"] = moved.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moved.microsecond // 1000:03d}Z"
+    out.append(json.dumps(rec, ensure_ascii=False) + "\n")
+open(dest, "w").write("".join(out))
+MK_LATE_FIRE
+done
+run37
+ck "wakeup wait: a wakeup that fires hours late still clusters" "1" "$(q37 "len(d['windows']['quota_stall_groups'])")"
+ck "wakeup wait: the late group names both sessions" "['8aab5772', 'c5181d08']" "$(q37 "sorted(d['windows']['quota_stall_groups'][0]['runs'])")"
+ck "wakeup wait: the late group opens at the first arm's silence" "2026-11-26T07:34:14Z" "$(q37 "d['windows']['quota_stall_groups'][0]['quiet_at']")"
 
 echo
 echo "$PASS passed / $FAIL failed / $SKIP skipped"

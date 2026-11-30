@@ -121,3 +121,9 @@ The detector excludes a silence beginning at a `ScheduleWakeup(stop: true)` with
 has no wakeup pending and going quiet is its contract. Do not undo that by hand when reading the report: a session that
 reads the deadline with too little time left for an issue and halts is exemplary judgement, and counting its hours of
 correct silence as lost capacity turns it into the run's largest apparent fault.
+
+A held session's own wait is excluded the same way: a silence that opens within five minutes of a `ScheduleWakeup` the
+session armed and ends by that wakeup's delay plus three minutes is a no-pick tick waiting out its cadence, not a cutoff.
+Held sessions tick every 1800s, just over the detector's silence floor, so two of them on that cadence clustered as a
+"recovered" stall and printed "size nothing on this run" (2026-11-25, `8aab5772` and `c5181d08`, both woken on time). A
+wakeup that comes back later than its delay plus that grace is still a stall candidate.
