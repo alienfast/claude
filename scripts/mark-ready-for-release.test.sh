@@ -15,7 +15,7 @@
 # linear-cli is a PATH shim over a tiny file-backed store (state-<ID>, parent-<ID>, labels-<ID>,
 # children-<ID>) that records every `issues update` in order; HOME is an empty dir so the script's
 # cargo-bin PATH prepend cannot resurrect the real CLI. linear-remove-label.sh runs for real
-# against the shim (its `issues get` carries an empty label set, so the stalled check no-ops).
+# against the shim (its `labels list` names no `stalled` label, so the stalled check no-ops).
 set -uo pipefail
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/mark-ready-for-release.sh"
@@ -101,6 +101,7 @@ case "\${1:-} \${2:-}" in
     id="\$3"; st=\$(cat "\$DB/state-\$id" 2>/dev/null || echo "?")
     printf '{"id":"uuid-%s","identifier":"%s","state":{"name":"%s"},"labels":{"nodes":[]}}\n' "\$id" "\$id" "\$st" ;;
   "issues assign") exit 0 ;;
+  "labels list") echo '[{"color":"#000000","id":"l-epic","name":"epic","parent":null}]' ;;
   "api mutate") exit 1 ;;
   "api query")
     id=""; for a in "\$@"; do case "\$a" in id=*) id="\${a#id=}" ;; esac; done

@@ -141,8 +141,8 @@ let the next scan re-read the issue.
   sanctions its own departure from a written project convention: a requirement a rule prescribes against is put to the
   user as its own question in the dialog, and is certified only with their answer recorded on the line as
   `(decided: <who/why>)`. On approval:
-  description via `linear-post.sh`; `~/.claude/scripts/linear-add-label.sh <ID> specified` (exit 2 is *unconfirmed*, not
-  failed — gotcha #17); `human` when the work is console or production operations; `simple` when the risk-low semantics
+  description via `linear-post.sh`; `~/.claude/scripts/linear-add-label.sh <ID> specified` (exit 2 → Error handling
+  below); `human` when the work is console or production operations; `simple` when the risk-low semantics
   hold and no `security`/`human`/`epic` label is present; then Step 5's edges and a certification comment. **State is
   the batch's one question:** an inbox issue lands in Backlog by default — the human curates Planned. A long candidate
   list may instead go to `/spec` in bulk.
@@ -221,6 +221,6 @@ hand-to-/spec list with each one's open question); found in passing; milestones 
   permission refusal inside the headless run is the usual cause. Re-running the scan picks the group's issues up again.
 - **`linear-set-state.sh` exit non-zero mid-batch** → issues already verified stand; report which did not transition
   and stop the batch.
-- **`linear-add-label.sh` exit 2** → the write may have landed and the read may be what lags (linear gotcha #17: a
-  `--no-cache` re-read settles nothing, and repeating the write can drop a label). Report certification as unconfirmed
-  rather than failed, and confirm it the way that gotcha describes.
+- **`linear-add-label.sh` exit 2** → its stderr names the case, and re-running the helper is safe (linear gotcha #17:
+  the write adds one label and touches no other). Re-run once; if it still exits 2, report certification as unconfirmed
+  with the helper's message, never as certified.

@@ -44,7 +44,7 @@ Numbers are stable — other skills cite them. The line is the reminder; the nam
 14. **`search issues` matches a contiguous phrase** — single tokens only, the file basename first; a multi-word miss exits 0 → `references/create.md`
 15. **`relations add A B -r duplicate` closes A** (state `Duplicate`); re-adding the right way restores it to Backlog → `references/relations.md`
 16. **Checked task boxes read back as `- [X]`** — match case-insensitively → `references/create.md`
-17. **A label write is verified through its consumer**, not `issues get` (reads flap); exit 2 = unconfirmed; one write per issue at a time → `references/labels.md`
+17. **Label reads lag behind writes** — `issues get` flaps for seconds; the helpers confirm from the mutation's own answer, and exit 2 names its case on stderr → `references/labels.md`
 18. **`comments create -b -` posts a literal `-`** — use `linear-post.sh comment` or `issues comment --body -` → `references/comments.md`
 19. **Rows carry `state` as `{name}` only** — filter terminal states by name, never `.state.type` → `references/states.md`
 20. **An issue id in a body stays plain text** — emit the issue URL, or better a `related` relation → `references/comments.md`
@@ -91,8 +91,8 @@ All under `~/.claude/scripts/`. Each header carries the usage line, exit codes a
 | `linear-create-child.sh` | Create, link the parent, verify the link; refuses `Planned` and an unrouted label slot without the leading flags (#3, #21); `--search` refuses an unacknowledged open sibling filed in the last hour (exit 5). |
 | `linear-post.sh` | Post a comment or replace a description from a file (#18). |
 | `linear-stdin.sh` | Pipe a file to any `linear-cli` command's stdin flag. |
-| `linear-add-label.sh` | Add one label without clobbering the rest; heals near-miss names, never mints (#7, #17). |
-| `linear-remove-label.sh` | Remove one label, preserving the rest (#7, #17). |
+| `linear-add-label.sh` | Add one label by Linear's single-label mutation, confirmed from its answer; heals near-miss names, never mints (#7, #17). |
+| `linear-remove-label.sh` | Remove one label the same way; a label already absent is exit 0 (#7, #17). |
 | `linear-set-state.sh` | Verified state transition for one or many issues: update → `--no-cache` read-back → raw-mutation fallback (#8). |
 | `linear-claim.sh` | Assignee-and-state claim with a verdict on the first stdout line (`CLAIMED` / `NOT-CLAIMED` / `UNCONFIRMED`) (#8). |
 | `linear-dedup-search.sh` | Pre-filing duplicate search, one `search issues` call per token: refuses a composed phrase, keeps stderr (exit 3 on a rate limit), tags terminal hits `prior-art:` (#14, #26). |

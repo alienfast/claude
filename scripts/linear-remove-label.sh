@@ -1,17 +1,23 @@
 #!/bin/bash
-# linear-remove-label.sh — remove ONE issue label from a Linear issue, preserving the rest.
+# linear-remove-label.sh — remove ONE issue label from a Linear issue, touching no other label.
 #
 # Usage: linear-remove-label.sh <ISSUE-ID> <label>
 #
-# Mirror of linear-add-label.sh: `linear-cli issues update -l` SETS the whole label set,
-# so removal is read-filter-set. One extra wrinkle removal has that add doesn't: a result
-# of ZERO labels cannot be expressed via -l flags (omitting them means "don't touch
-# labels"), so that case falls back to a raw issueUpdate with labelIds: [].
+# Mirror of linear-add-label.sh: it never reads the issue. It resolves the label's id from the workspace list and sends
+# Linear's `issueRemoveLabel` mutation, which removes that one label and answers with the issue's resulting label set;
+# that answer is the confirmation. Measured 2026-11-30 with linear-cli 0.3.28: removing a label the issue does not carry
+# exits 1 with `Error: GraphQL error: Label not on issue` on stderr and nothing on stdout, and removing the last label
+# answers with an empty set.
 #
 # Exit codes:
-#   0 = label absent from the issue (including already-absent no-op)
-#   1 = usage error, missing dependency, or the issue could not be read/parsed
-#   2 = the update failed, or it succeeded but verification could not confirm it
+#   0 = the label is not on the issue: the mutation's own answer no longer lists it, Linear answered that it was not
+#       there, or no issue label by that name exists
+#   1 = usage error, missing dependency, or the workspace's labels could not be read; nothing was written
+#   2 = stderr names the case by its leading words, and a re-run is safe in each (the write removes one label and
+#       touches no other):
+#         `write failed`       linear-cli's mutation failed for a reason other than the label being absent; its own
+#                              error line is quoted.
+#         `could not confirm`  the mutation exited 0 but its answer still lists the label.
 #
 # Tested by linear-remove-label.test.sh, with linear-cli as a PATH shim.
 
@@ -40,79 +46,50 @@ for cmd in linear-cli jq; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: '$cmd' not found on PATH" >&2; exit 1; }
 done
 
-label_names() { jq -r '.labels.nodes[].name'; }
+errf=$(mktemp)
+trap 'rm -f "$errf"' EXIT
+first_line() { local line; line=$(grep . "$errf" | sed -n '1p') || true; printf '%s' "${line:-no error text}"; }
 
-# Same shape guard as linear-add-label.sh: a GraphQL error envelope or degenerate labels
-# field must not read as "zero labels" — on the initial read that would no-op a real
-# removal; on the verify re-read it would falsely confirm one.
-is_issue_json() {
-  jq -e --arg id "$issue_id" '
-    def usable: type == "array" and all(.[];
-      type == "object"
-      and (.name | type) == "string"
-      and .name != ""
-      and (.name | test("[\\x00-\\x1f]") | not)
-    );
-    type == "object" and .identifier == $id
-    and ((.labels | type) == "object" and (.labels.nodes | usable))' >/dev/null 2>&1
+labels_json=$(linear-cli labels list -t issue --all --no-cache -o json 2>"$errf") || {
+  echo "ERROR: could not read the workspace's issue labels — linear-cli: $(first_line). Nothing was written." >&2
+  exit 1
 }
 
-issue_json=$(linear-cli issues get "$issue_id" -o json -q --no-cache 2>/dev/null) \
-  || { echo "ERROR: could not read $issue_id (auth? network? bad id?)" >&2; exit 1; }
-if ! printf '%s' "$issue_json" | is_issue_json; then
-  echo "ERROR: could not read/parse $issue_id (linear-cli returned unexpected output, not the issue with its labels field)" >&2
-  exit 1
-fi
-current=$(printf '%s' "$issue_json" | label_names)
+# Same guard as linear-add-label.sh: a list with no label rows is `unreadable`, never `missing`, or an error envelope
+# at exit 0 would report a label as absent that is still on the issue. The name matches case-insensitively and exactly;
+# a near-miss is not healed here, so a label is never removed on a guess.
+resolved=$(printf '%s' "$labels_json" | jq -r --arg want "$label" '
+  [.. | objects | select((.id | type) == "string" and (.name | type) == "string" and .id != "" and .name != "")] as $all
+  | [$all[] | select((.name | ascii_downcase) == ($want | ascii_downcase))] as $exact
+  | if ($all | length) == 0 then "unreadable\t-\t-"
+    elif ($exact | length) > 0 then "exact\t\($exact[0].id)\t\($exact[0].name)"
+    else "missing\t-\t-" end' 2>/dev/null) || resolved=""
+IFS=$'\t' read -r kind label_id canonical <<< "$resolved"
 
-if ! grep -Fxqi -- "$label" <<< "$current"; then
+case "$kind" in
+  exact) ;;
+  missing) exit 0 ;;
+  *)
+    echo "ERROR: could not read the workspace's issue labels — linear-cli labels list returned no label rows. Nothing was written." >&2
+    exit 1 ;;
+esac
+
+rc=0
+answer=$(linear-cli api mutate \
+  'mutation($id: String!, $labelId: String!) { issueRemoveLabel(id: $id, labelId: $labelId) { success issue { identifier labels { nodes { id name } } } } }' \
+  --variable "id=$issue_id" --variable "labelId=$label_id" 2>"$errf") || rc=$?
+if [ "$rc" -ne 0 ]; then
+  # Linear's own answer that the label was not there. Reworded upstream, this falls through to `write failed`.
+  if grep -F 'Label not on issue' "$errf" >/dev/null; then
+    exit 0
+  fi
+  echo "ERROR: write failed removing '$canonical' from $issue_id — linear-cli (exit $rc): $(first_line). Re-running is safe: the write removes one label and touches no other." >&2
+  exit 2
+fi
+
+if printf '%s' "$answer" | jq -e --arg lid "$label_id" '
+    .data.issueRemoveLabel | .success == true and (.issue.labels.nodes | type == "array" and all(.[]; .id != $lid))' >/dev/null 2>&1; then
   exit 0
 fi
-
-remaining=()
-while IFS= read -r name; do
-  [ -n "$name" ] || continue
-  if [ "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$label" | tr '[:upper:]' '[:lower:]')" ]; then
-    remaining+=("$name")
-  fi
-done <<< "$current"
-
-if [ "${#remaining[@]}" -gt 0 ]; then
-  args=()
-  for name in "${remaining[@]}"; do
-    args+=(-l "$name")
-  done
-  linear-cli issues update "$issue_id" "${args[@]}" >/dev/null 2>&1 \
-    || { echo "ERROR: could not update $issue_id's label set to remove '$label'. Labels unchanged." >&2; exit 2; }
-else
-  issue_uuid=$(printf '%s' "$issue_json" | jq -r '.id // empty')
-  if [ -z "$issue_uuid" ]; then
-    echo "ERROR: $issue_id's JSON has no id field — cannot clear its last label via issueUpdate." >&2
-    exit 2
-  fi
-  linear-cli api mutate 'mutation($id: String!) { issueUpdate(id: $id, input: { labelIds: [] }) { success } }' \
-    --variable "id=$issue_uuid" >/dev/null 2>&1 \
-    || { echo "ERROR: issueUpdate(labelIds: []) failed clearing '$label' from $issue_id. Labels unchanged." >&2; exit 2; }
-fi
-
-# `|| true` is load-bearing under set -e: a transient re-read failure must reach the
-# handling below, not exit with the CLI's raw code.
-after_json=$(linear-cli issues get "$issue_id" -o json -q --no-cache 2>/dev/null) || true
-if [ -z "$after_json" ] || ! printf '%s' "$after_json" | is_issue_json; then
-  echo "ERROR: removed '$label' from $issue_id but the verification re-read failed — the removal likely succeeded but could not be confirmed; re-run to verify." >&2
-  exit 2
-fi
-after=$(printf '%s' "$after_json" | label_names)
-
-if grep -Fxqi -- "$label" <<< "$after"; then
-  echo "ERROR: could not confirm '$label' was removed from $issue_id — the write command exited 0 but the verification read still lists it. Unconfirmed, not failed: label reads lag behind writes (linear skill gotcha #17, skills/linear/references/labels.md) — read it before re-running." >&2
-  exit 2
-fi
-missing=()
-for name in "${remaining[@]}"; do
-  grep -Fxqi -- "$name" <<< "$after" || missing+=("$name")
-done
-if [ "${#missing[@]}" -gt 0 ]; then
-  echo "ERROR: could not confirm $issue_id kept its other labels after removing '$label' — expected [${remaining[*]}], the verification read is missing [${missing[*]}]. Unconfirmed, not failed: a stale read, another writer, or a dropped label all look like this (linear skill gotcha #17, skills/linear/references/labels.md) — confirm a label is really gone before re-adding it." >&2
-  exit 2
-fi
+echo "ERROR: could not confirm '$canonical' was removed from $issue_id — linear-cli exited 0 but the mutation's answer still lists the label, or could not be read. Unconfirmed, not failed (linear skill gotcha #17, skills/linear/references/labels.md). Re-running is safe: the write removes one label and touches no other." >&2
+exit 2

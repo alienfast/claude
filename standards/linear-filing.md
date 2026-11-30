@@ -217,7 +217,8 @@ and never stops filing or changes a verdict.
 `specified` is what makes an item pickable, and under `/auto`'s hot-handoff rule a session's own filing is its very next
 pick, so it goes on after every edge above is wired: `~/.claude/scripts/linear-add-label.sh <ID> specified` per item. The
 state was set at create; the column is not the race, the label is. `specified` is workspace-level and always exists, so
-the helper's exit 2 here means "could not confirm": annotate and do not retry. Certify on the bar, not on convenience: a
+the helper's exit 2 here is `write failed` or `could not confirm`: re-run once, which is safe (linear gotcha #17), and
+annotate the item if it still exits 2. Certify on the bar, not on convenience: a
 body below [issue-spec.md](issue-spec.md)'s quality bar is rewritten while the evidence is hot (verify the mechanism, or
 write the open empirical question as a directed measurement), and only a genuine human pick withholds the label (step 2).
 

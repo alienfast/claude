@@ -189,8 +189,8 @@ dispatches the literal `backlog` token so the marker and every ledger record the
 
 ## Certified Specs (the `specified` label)
 
-[issue-spec.md](issue-spec.md) owns the `specified` label: its definition, quality bar, canonical template, read-merge-set
-mechanics, the autonomous-pickup gate, and which producer applies it when (§ Producers).
+[issue-spec.md](issue-spec.md) owns the `specified` label: its definition, quality bar, canonical template, how it is
+applied, the autonomous-pickup gate, and which producer applies it when (§ Producers).
 
 ## Spawned Issues Must Link to Their Parent
 

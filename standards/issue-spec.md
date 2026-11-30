@@ -19,7 +19,7 @@ In a fleet this decays fast, because parallel sessions land adjacent work contin
 - **Who applies it:** the producers in § Producers (`/prd`, `/spec`, `/reflect`'s filing script, `/quality-review`'s deferred-item filing), or a human in Linear when they judge a spec complete.
 - **One workspace-level issue label.** `linear-cli labels create "specified" -t issue` creates it workspace-wide (the CLI cannot create team-scoped labels — a feature here: one label attaches across all teams). Never create team-scoped `specified` duplicates — name-based label operations become ambiguous.
 
-## Applying the label — read-merge-set
+## Applying the label — through the helper
 
 `linear-cli issues update -l` **replaces the entire label set** (there is no add/remove subcommand). Always add through the helper, never a bare `-l`:
 
@@ -27,7 +27,7 @@ In a fleet this decays fast, because parallel sessions land adjacent work contin
 ~/.claude/scripts/linear-add-label.sh PL-13 specified
 ```
 
-It reads current labels, merges, sets, and verifies the attach; idempotent when the label is already present; exit 2 with a create-label pointer when the label is missing or unattachable, and exit 2 with `could not confirm` when its verification read does not show the write (unconfirmed, not failed: linear gotcha #17). Direct `-l` is acceptable only on a just-created issue, whose label set is empty by construction.
+It sends Linear's single-label mutation and confirms from the mutation's own answer, never reading or re-sending the label set; idempotent when the label is already present. Exit 2 names its case on stderr: `could not attach` with a create-label pointer when no such label exists, `write failed` quoting `linear-cli`'s error when the mutation failed, and `could not confirm` when the answer does not list the label. Re-running the helper is safe in each (linear gotcha #17). Direct `-l` is acceptable only on a just-created issue, whose label set is empty by construction.
 
 ## Certification includes collision edges
 

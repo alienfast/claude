@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Regression suite for linear-remove-label.sh. Pins the exit contract around its verification read: Linear's label
-# reads lag behind writes, so a read that still lists the removed label, or is missing one the helper meant to keep,
-# is "could not confirm" (exit 2) and never a claim about a cause the helper cannot see — the messages once said the
-# label "is still on" the issue and that the removal "dropped other labels … Re-add them manually", and a session
-# reported two landed removals as failures on the strength of the first. Also pins the read-filter-set write, the
-# last-label raw mutation, the already-absent no-op, and that a failing read never ends the script with linear-cli's
-# own exit code. linear-cli is a PATH shim that logs every invocation; HOME is an empty dir so the script's cargo-bin
-# PATH prepend cannot resurrect the real CLI.
+# Regression suite for linear-remove-label.sh. Pins that the helper never reads the issue and never sends a label set:
+# it resolves one label id from the workspace list and confirms from `issueRemoveLabel`'s own answer. The earlier
+# helper read the set, re-sent it without the label and re-read to check; Linear's label reads lag behind its writes,
+# so 2 of 10 landed removals in one session read back as unconfirmed, and a stale first read could re-send a set
+# missing a label another writer had just added. Also pins the exit contract (0, 1, 2, never linear-cli's own code),
+# Linear's "Label not on issue" answer as the already-absent case, the last label going through the same mutation, and
+# that an unreadable label list is exit 1 and never "already absent". linear-cli is a PATH shim that logs every
+# invocation; HOME is an empty dir so the script's cargo-bin PATH prepend cannot resurrect the real CLI.
 set -uo pipefail
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/linear-remove-label.sh"
@@ -24,97 +24,134 @@ ck_lacks() { # ck_lacks <label> <needle> <haystack-file>
   if grep -qF -- "$2" "$3"; then FAIL=$((FAIL+1)); echo "FAIL: $1 — unexpected [$2]"; else PASS=$((PASS+1)); fi
 }
 
-mkdir -p "$WORK/bin" "$WORK/home"
+FIX="$WORK/fix"
+mkdir -p "$FIX" "$WORK/bin" "$WORK/home"
 
-# READS scripts successive `issues get` answers, comma-separated, the last one repeating: a `+`-joined label set
-# (`-` for none), or `!N` to exit N. UPDATE_RC is the exit code of `issues update`, MUTATE_RC of `api mutate`.
+# The `labels list -t issue -o json` shape: a bare array of {color, id, name, parent}.
+cat > "$FIX/labels-plain.json" <<'EOF'
+[{"color":"#eb5757","id":"l-1","name":"needs decision","parent":null},{"color":"#4cb782","id":"l-2","name":"specified","parent":null},{"color":"#f2c94c","id":"l-3","name":"bug","parent":null},{"color":"#95a2b3","id":"l-4","name":"simple","parent":null}]
+EOF
+echo '{"errors":[{"message":"Authentication required"}]}' > "$FIX/labels-error.json"
+
+# LABELS_FIX is the workspace label list; LABELS='!N:text' makes `labels list` exit N with text on stderr. MUTATE
+# scripts the `api mutate` answer: the `+`-joined label ids the answer still lists (`-` for none), `!N:text` to exit N
+# with text on stderr, or `raw:<text>` printed as the whole answer.
 cat > "$WORK/bin/linear-cli" <<'EOF'
 #!/bin/bash
 LOG="${SHIM_LOG:?}"
 printf '%s\n' "$(IFS='|'; printf '%s' "$*")" >> "$LOG"
+fail() { echo "Error: ${1#*:}" >&2; exit "${1%%:*}"; }
 case "${1:-} ${2:-}" in
-  "issues get")
-    IFS=, read -ra reads <<< "${READS:?}"
-    i=$(( $(grep -c '^issues|get' "$LOG") - 1 ))
-    [ "$i" -ge "${#reads[@]}" ] && i=$(( ${#reads[@]} - 1 ))
-    set="${reads[$i]}"
-    case "$set" in '!'*) exit "${set#!}" ;; esac
-    nodes=""
-    if [ "$set" != "-" ]; then
-      IFS=+ read -ra names <<< "$set"
-      for n in "${names[@]}"; do nodes="$nodes${nodes:+,}{\"color\":\"#000000\",\"name\":\"$n\"}"; done
-    fi
-    printf '{"id":"u-1","identifier":"%s","labels":{"nodes":[%s]}}\n' "${3:-}" "$nodes" ;;
-  "issues update") exit "${UPDATE_RC:-0}" ;;
-  "api mutate")    exit "${MUTATE_RC:-0}" ;;
+  "labels list")
+    case "${LABELS:-}" in '!'*) fail "${LABELS#!}" ;; esac
+    cat "${LABELS_FIX:?}" ;;
+  "api mutate")
+    case "${MUTATE:?}" in
+      '!'*)  fail "${MUTATE#!}" ;;
+      raw:*) printf '%s\n' "${MUTATE#raw:}" ;;
+      *)
+        nodes=""
+        if [ "$MUTATE" != "-" ]; then
+          IFS=+ read -ra ids <<< "$MUTATE"
+          for i in "${ids[@]}"; do nodes="$nodes${nodes:+,}{\"id\":\"$i\",\"name\":\"name-of-$i\"}"; done
+        fi
+        printf '{"data":{"issueRemoveLabel":{"success":true,"issue":{"identifier":"TT-1","labels":{"nodes":[%s]}}}}}\n' "$nodes" ;;
+    esac ;;
   *) exit 1 ;;
 esac
 EOF
 chmod +x "$WORK/bin/linear-cli"
 
-run() { # run <label> — resets the call log and removes <label> from TT-1 under the caller's READS
+run() { # run <label> — resets the call log and removes <label> from TT-1 under the caller's MUTATE
   : > "$WORK/calls.log"
-  SHIM_LOG="$WORK/calls.log" HOME="$WORK/home" PATH="$WORK/bin:$PATH" \
+  SHIM_LOG="$WORK/calls.log" LABELS_FIX="${LABELS_FIX:-$FIX/labels-plain.json}" HOME="$WORK/home" PATH="$WORK/bin:$PATH" \
     "$SCRIPT" TT-1 "$1" > "$WORK/out" 2> "$WORK/err"
   echo "$?"
 }
-writes() { grep -c -e '^issues|update' -e '^api|mutate' "$WORK/calls.log"; }
+writes() { grep -c '^api|mutate' "$WORK/calls.log"; }
 
 echo "linear-remove-label.sh the write —"
 
-rc=$(READS='specified+needs decision+bug,specified+bug' run 'needs decision')
+rc=$(MUTATE='l-2+l-3' run 'needs decision')
 ck "confirmed: exit 0"                           "0" "$rc"
 ck "confirmed: silent"                           "" "$(cat "$WORK/err")"
-ck_has  "confirmed: the rest of the set is re-sent"            "issues|update|TT-1|-l|specified|-l|bug" "$WORK/calls.log"
+ck_has  "confirmed: one label id is sent for the issue"        "--variable|id=TT-1|--variable|labelId=l-1" "$WORK/calls.log"
+ck_has  "confirmed: by the single-label mutation"              'issueRemoveLabel(id: $id, labelId: $labelId)' "$WORK/calls.log"
+ck "confirmed: one write"                        "1" "$(writes)"
+ck_lacks "confirmed: the issue is never read"                   "issues|get" "$WORK/calls.log"
+ck_lacks "confirmed: no label set is sent"                      "issues|update" "$WORK/calls.log"
 
-rc=$(READS='Specified+bug,bug' run specified)
+rc=$(MUTATE='l-3' run Specified)
 ck "case-insensitive match: exit 0"              "0" "$rc"
-ck_has  "case-insensitive match: only the other label is sent" "issues|update|TT-1|-l|bug" "$WORK/calls.log"
+ck_has  "case-insensitive match: resolves to the existing label" "labelId=l-2" "$WORK/calls.log"
 
-rc=$(READS='specified+bug' run 'needs decision')
-ck "already absent: exit 0"                      "0" "$rc"
-ck "already absent: no write"                    "0" "$(writes)"
-
-rc=$(READS='simple,-' run simple)
+rc=$(MUTATE='-' run simple)
 ck "last label: exit 0"                          "0" "$rc"
-ck_has  "last label: cleared by the raw mutation"              "api|mutate" "$WORK/calls.log"
-ck_lacks "last label: no flag-less update"                      "issues|update" "$WORK/calls.log"
+ck_has  "last label: the same mutation clears it"              "issueRemoveLabel" "$WORK/calls.log"
+ck_lacks "last label: no whole-set clear"                       "labelIds" "$WORK/calls.log"
 
-rc=$(UPDATE_RC=1 READS='specified+bug' run bug)
-ck "update fails: exit 2"                        "2" "$rc"
-ck_has  "update fails: says the labels are unchanged"          "Labels unchanged" "$WORK/err"
+# What Linear answers for a label the issue does not carry, as linear-cli prints it.
+rc=$(MUTATE='!1:GraphQL error: Label not on issue' run bug)
+ck "Linear says not on the issue: exit 0"        "0" "$rc"
+ck "Linear says not on the issue: silent"        "" "$(cat "$WORK/err")"
 
-echo "linear-remove-label.sh the verification read —"
+rc=$(MUTATE='l-1' run stalled)
+ck "no label by that name: exit 0"               "0" "$rc"
+ck "no label by that name: no write"             "0" "$(writes)"
+ck "no label by that name: silent"               "" "$(cat "$WORK/err")"
 
-rc=$(READS='specified+needs decision' run 'needs decision')
-ck "read still lists it: exit 2"                 "2" "$rc"
-ck "read still lists it: one write, no retry"    "1" "$(writes)"
-ck_has  "read still lists it: says could not confirm"          "could not confirm 'needs decision' was removed from TT-1" "$WORK/err"
-ck_has  "read still lists it: unconfirmed, not failed"         "Unconfirmed, not failed" "$WORK/err"
-ck_has  "read still lists it: points at the gotcha"            "gotcha #17" "$WORK/err"
-ck_lacks "read still lists it: no claim it is still on"         "is still on" "$WORK/err"
-ck_lacks "read still lists it: no guess at a second writer"     "concurrent modification" "$WORK/err"
+# A near-miss is not healed: nothing is removed on a guess.
+rc=$(MUTATE='-' run needsdecision)
+ck "near-miss name: exit 0"                      "0" "$rc"
+ck "near-miss name: no write"                    "0" "$(writes)"
 
-rc=$(READS='specified+needs decision+bug,specified' run 'needs decision')
-ck "read misses a kept label: exit 2"            "2" "$rc"
-ck_has  "read misses a kept label: says could not confirm"     "could not confirm TT-1 kept its other labels after removing 'needs decision'" "$WORK/err"
-ck_has  "read misses a kept label: names what the read lacks"  "missing [bug]" "$WORK/err"
-ck_has  "read misses a kept label: unconfirmed, not failed"    "Unconfirmed, not failed" "$WORK/err"
-ck_lacks "read misses a kept label: no claim the write dropped it" "dropped other labels" "$WORK/err"
-ck_lacks "read misses a kept label: prescribes no re-add"       "Re-add them manually" "$WORK/err"
+echo "linear-remove-label.sh a failed write —"
 
 # linear-cli exits 4 on a rate limit; the helper's own codes are 0, 1 and 2.
-rc=$(READS='specified+bug,!4' run bug)
-ck "verification read fails: exit 2"             "2" "$rc"
-ck_has  "verification read fails: says so"                     "the verification re-read failed" "$WORK/err"
+rc=$(MUTATE='!4:RATELIMITED: slow down' run bug)
+ck "rate-limited write: exit 2"                  "2" "$rc"
+ck "rate-limited write: one write, no retry"     "1" "$(writes)"
+ck_has  "rate-limited write: says write failed"                "write failed removing 'bug' from TT-1" "$WORK/err"
+ck_has  "rate-limited write: quotes linear-cli"                "linear-cli (exit 4): Error: RATELIMITED: slow down" "$WORK/err"
 
-rc=$(READS='!4' run bug)
-ck "first read fails: exit 1"                    "1" "$rc"
-ck "first read fails: no write"                  "0" "$(writes)"
+rc=$(MUTATE='!2:GraphQL error: Entity not found: Issue' run bug)
+ck "unknown issue: exit 2"                       "2" "$rc"
+ck_has  "unknown issue: quotes Linear's answer"                "Entity not found: Issue" "$WORK/err"
+
+echo "linear-remove-label.sh the mutation's answer —"
+
+rc=$(MUTATE='l-1+l-2' run 'needs decision')
+ck "answer still lists it: exit 2"               "2" "$rc"
+ck "answer still lists it: one write, no retry"  "1" "$(writes)"
+ck_has  "answer still lists it: says could not confirm"        "could not confirm 'needs decision' was removed from TT-1" "$WORK/err"
+ck_has  "answer still lists it: unconfirmed, not failed"       "Unconfirmed, not failed" "$WORK/err"
+ck_has  "answer still lists it: points at the gotcha"          "gotcha #17" "$WORK/err"
+ck_lacks "answer still lists it: no claim it is still on"       "is still on" "$WORK/err"
+ck_lacks "answer still lists it: no claim about other labels"   "other labels" "$WORK/err"
+
+rc=$(MUTATE='raw:{"data":{"issueRemoveLabel":{"success":false,"issue":{"identifier":"TT-1","labels":{"nodes":[]}}}}}' run bug)
+ck "answer says success false: exit 2"           "2" "$rc"
+ck_has  "answer says success false: says could not confirm"    "could not confirm" "$WORK/err"
+
+rc=$(MUTATE='raw:not json' run bug)
+ck "unparseable answer: exit 2"                  "2" "$rc"
+ck_has  "unparseable answer: says could not confirm"           "could not confirm" "$WORK/err"
+
+echo "linear-remove-label.sh the workspace label list —"
+
+rc=$(LABELS='!4:RATELIMITED' MUTATE='-' run bug)
+ck "label list fails: exit 1"                    "1" "$rc"
+ck "label list fails: no write"                  "0" "$(writes)"
+ck_has  "label list fails: says so and quotes linear-cli"      "could not read the workspace's issue labels — linear-cli: Error: RATELIMITED" "$WORK/err"
+
+# An error envelope at exit 0 must not read as "no label by that name", which exits 0 with the label still on.
+rc=$(LABELS_FIX="$FIX/labels-error.json" MUTATE='-' run bug)
+ck "error envelope for the list: exit 1"         "1" "$rc"
+ck "error envelope for the list: no write"       "0" "$(writes)"
 
 echo "linear-remove-label.sh usage —"
 
-rc=$(READS='-' run '-l')
+rc=$(MUTATE='-' run '-l')
 ck "label starting with a dash: exit 1"          "1" "$rc"
 ck "label starting with a dash: nothing called"  "" "$(cat "$WORK/calls.log")"
 

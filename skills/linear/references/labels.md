@@ -9,10 +9,10 @@ Read this before any label read or write. What each label means and who applies 
 
 - **Typed.** `labels list` and `labels create` default to `--type project`; pass `-t issue` for issue labels (a project
   label cannot be attached to an issue; probe with `linear-cli labels list -t issue -o json`).
-- **`-l` replaces.** `issues update -l` sets the entire label set (there is no add/remove subcommand). To add one label
-  without clobbering the rest, use `~/.claude/scripts/linear-add-label.sh <ID> <label>` (read-merge-set + verified
-  attach); to remove one, `linear-remove-label.sh <ID> <label>` (read-filter-set, with a raw `issueUpdate labelIds: []`
-  for the last-label case). `issues list -l <name>` filters by label name.
+- **`-l` replaces.** `issues update -l` sets the entire label set (there is no add/remove subcommand), so it is never
+  used on an existing issue. To add one label use `~/.claude/scripts/linear-add-label.sh <ID> <label>`; to remove one,
+  `linear-remove-label.sh <ID> <label>`. Each sends Linear's single-label mutation (`issueAddLabel`,
+  `issueRemoveLabel`) and never a set (gotcha #17). `issues list -l <name>` filters by label name.
 - **Team-scoped.** Issue labels can be team-scoped: attaching one to an issue in another team fails with GraphQL
   `labelIds for incorrect team`, and `labels create` has no `--team` flag, so it provisions workspace-level labels only
   (team-scoped ones are created in the Linear UI). The `specified` certification label is deliberately workspace-level
@@ -25,18 +25,30 @@ Read this before any label read or write. What each label means and who applies 
   then carried unrouted. An ambiguous near-miss (several labels normalize to the request) also exits 2. New labels are
   a `/linear-setup` decision.
 
-## Gotcha 17 — a label write is verified through the consumer, not through `issues get`
+## Gotcha 17 — label reads lag behind writes; the helpers confirm from the write's own answer
 
 Label reads are eventually consistent and flap in both directions across reads seconds apart (observed: `specified`
 alone, then both labels, then `specified` alone, then both, over ~20s, for a write that had landed on the first
-attempt). `linear-add-label.sh` and `linear-remove-label.sh` each verify with their own re-read, so they inherit
-this: their `ERROR: could not confirm …` messages (exit 2) mean **could not confirm**, not **failed**. A caller that
-treats that exit 2 as a hard failure acts on a write that succeeded. The same exit code also carries the helpers' real
-failures (an update `linear-cli` rejected, an ambiguous near-miss), and stderr names which.
+attempt). An `issues get` right after a label write therefore proves nothing either way, and a label set rebuilt from
+one can drop a label another actor just added.
 
-**Do not retry the write on the strength of it.** `issues update -l` replaces the whole label set (gotcha #7), so a
-retry built from a stale read can drop a label another actor just added — the exact loss the helper's `--no-cache`
-reads exist to prevent.
+**The helpers never read the issue.** `linear-add-label.sh` and `linear-remove-label.sh` resolve the label's id from
+the workspace list and send Linear's single-label mutation, whose answer carries the issue's resulting label set; that
+answer is the confirmation. Measured 2026-11-30: an add issued right after another answered with both labels, an add
+of a label already on the issue answered success with the set unchanged, and a remove of a label the issue does not
+carry answered `Label not on issue`, which the remove helper reads as done. Until then each helper read the set,
+re-sent it whole and re-read to check: a landed write exited 2 on a lagging re-read (2 of 10 removals in one session),
+and a stale first read could re-send a set missing a label.
+
+**Exit 2 names its case on stderr by its leading words, and re-running the helper is safe in each**, because the write
+adds or removes one label and touches no other:
+
+- `could not attach` (add only): no issue label by that name exists. The message carries the create command; labels
+  are never minted by the helper (gotcha #7).
+- `write failed`: `linear-cli`'s mutation failed, and its own error line is quoted (`Entity not found: Issue` for an
+  unknown issue). The label exists, so do not create it.
+- `could not confirm`: the mutation exited 0 but its answer does not show the change. Re-run and the answer settles
+  it.
 
 **This is not gotcha #8** ([states.md](states.md)), and #8's remedy does not transfer. There the write did not take
 and a `--no-cache` re-check plus raw-mutation fallback is right; here the write took and the read is what lies.
@@ -44,7 +56,7 @@ and a `--no-cache` re-check plus raw-mutation fallback is right; here the write 
 (`linear-cli cache status`; on disk `~/Library/Application Support/linear-cli/cache/`) — there is no issue cache, so
 the staleness is server-side and re-reading settles nothing.
 
-**Verify through whatever consumes the label.** For the pickup gates that is `~/.claude/scripts/next-candidates.sh`,
+**Check a label through whatever consumes it.** For the pickup gates that is `~/.claude/scripts/next-candidates.sh`,
 which re-fetches every issue per invocation and answers the question that matters — is the label *effective* — rather
 than whether a string is present on one read. It hard-hides `needs decision`, `solo`, `hold` and `keeper`, each with a
 trailing hidden-count note, so a count moving plus the issue leaving the ranking is the proof; `specified` has no hidden count
@@ -52,14 +64,9 @@ and is checked by ranking membership under `--label specified`. (It also gates o
 `specified`+`reflection` together for tier 0 and on `security`/`bug` for class rank.) Counts are computed client-side
 by `jq` from that fresh fetch — the value is the consumer's semantics, not a fresher read path.
 
-**Never run two label writes on the same issue concurrently — not even as parallel tool calls in one message.**
-`linear-add-label.sh` and `linear-remove-label.sh` each read the set once, apply one change, and write the whole set
-back (gotcha #7), so two in flight start from the same original set and the last write wins. Their verification cannot
-see it: each re-checks only the set *it* computed from its own read, never that nothing else changed — so the last
-writer always confirms its own clobbering write, an earlier one exits 0 whenever its re-read lands first, and the
-exit-2 case is inconclusive as above: no exit code certifies a concurrent batch. Measured: add `specified`, remove
-`needs decision`, remove `bug`, and add `simple`, issued in parallel on one issue, all exited 0 and left
-`bug, needs decision, simple` — the certification dropped and both removals undone (an add makes one extra
-`labels list` call before writing, so adds tend to write last). Issue one label write per message on a given issue,
-each after the previous returns, then confirm the end state through the consumer. Writes to *different* issues share
-nothing to race on — the helpers never create labels — so parallelizing across issues is safe.
+**Helper writes to one issue do not race each other; a bare `-l` still does.** Each helper sends one label and no set,
+so two in flight have nothing of each other's to overwrite. Measured 2026-11-30: seven batches of two adds and two
+removes issued in parallel on one issue, every write landed and a fifth label no batch touched stayed on. The earlier
+whole-set helpers lost writes on the same shape (add `specified`, remove `needs decision`, remove `bug` and add
+`simple` in parallel all exited 0 and left `bug, needs decision, simple`), and `issues update -l` on an existing issue
+still replaces the set with whatever it is given.
