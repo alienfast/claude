@@ -1,35 +1,126 @@
 {
   "type": "object",
   "properties": {
-    "sha": { "type": "string", "description": "git rev-parse --short=10 HEAD as measured by this agent" },
+    "sha": {
+      "type": "string",
+      "description": "git rev-parse --short=10 HEAD as measured by this agent"
+    },
     "issues": {
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
-          "id": { "type": "string" },
-          "verdict": { "type": "string", "enum": ["STALE", "ACCURATE", "UNDERSTATED", "NEEDS-FILER"] },
-          "disposition": { "type": "string", "enum": ["cancel", "ship-close", "duplicate", "narrow", "certify", "hand-to-spec", "ask-filer", "keep", "regroom"] },
-          "evidence": { "type": "string", "description": "one line: the commit, issue, or code fact that decides it" },
-          "subjects": { "type": "array", "items": { "type": "string" }, "description": "3-8 repo-relative paths this issue is genuinely about" },
-          "renames": { "type": "array", "items": { "type": "string" }, "description": "old -> new (commit, issue id)" },
-          "criteria_binding": { "type": "string" },
-          "criteria_satisfied": { "type": "string" },
-          "duplicate_of": { "type": "string" },
-          "collisions": { "type": "array", "items": { "type": "string" } },
-          "questions": { "type": "array", "items": { "type": "string" }, "description": "for ask-filer: at most three" },
-          "open_question": { "type": "string", "description": "for hand-to-spec: the one product decision" },
+          "id": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "STALE",
+              "ACCURATE",
+              "UNDERSTATED",
+              "NEEDS-FILER"
+            ]
+          },
+          "disposition": {
+            "type": "string",
+            "enum": [
+              "cancel",
+              "ship-close",
+              "duplicate",
+              "narrow",
+              "certify",
+              "hand-to-spec",
+              "ask-filer",
+              "keep",
+              "regroom"
+            ]
+          },
+          "evidence": {
+            "type": "string",
+            "description": "one line: the commit, issue, or code fact that decides it"
+          },
+          "subjects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "3-8 repo-relative paths this issue is genuinely about"
+          },
+          "renames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "old -> new (commit, issue id)"
+          },
+          "criteria_binding": {
+            "type": "string"
+          },
+          "criteria_satisfied": {
+            "type": "string"
+          },
+          "duplicate_of": {
+            "type": "string"
+          },
+          "collisions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "for ask-filer: one to three, fewer is better, each at most 160 characters and answerable in a sentence or by picking one of the options it names; only what blocks the spec, each carrying the one fact the person needs to answer it; screens, buttons and records named the way the app shows them, never a file, class or field name",
+            "maxItems": 3
+          },
+          "requester_answer": {
+            "type": "string",
+            "enum": [
+              "answered",
+              "partial",
+              "unanswered",
+              "withdrawn"
+            ],
+            "description": "only for an issue line marked REQUESTER HOLD, or EARLIER ASK NOT DELIVERED with a reply after the ask: how the filer's reply stands against the questions asked"
+          },
+          "open_question": {
+            "type": "string",
+            "description": "for hand-to-spec: the one product decision"
+          },
           "convention_conflicts": {
             "type": "array",
-            "items": { "type": "string" },
+            "items": {
+              "type": "string"
+            },
             "description": "one per requirement a written project convention prescribes against, with no (decided:) marker: <requirement, quoted> | <rule file> § <heading> | <what the rule prescribes>. Empty when none; required so an unanswered question cannot read as no conflict"
           },
-          "escalate": { "type": "boolean" },
-          "report": { "type": "string", "description": "full per-issue markdown write-up" }
+          "escalate": {
+            "type": "boolean"
+          },
+          "report": {
+            "type": "string",
+            "description": "full per-issue markdown write-up"
+          }
         },
-        "required": ["id", "verdict", "disposition", "evidence", "subjects", "convention_conflicts", "escalate", "report"]
+        "required": [
+          "id",
+          "verdict",
+          "disposition",
+          "evidence",
+          "subjects",
+          "convention_conflicts",
+          "escalate",
+          "report"
+        ]
       }
     }
   },
-  "required": ["sha", "issues"]
+  "required": [
+    "sha",
+    "issues"
+  ]
 }

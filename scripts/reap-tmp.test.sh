@@ -105,6 +105,8 @@ fleet-sequence-pr-update-bf-2022|d|scratch-dir orphan-pr-worktree
 quality-review-verdict-bf-123.md||state verdict
 quality-review-verdict-no-issue.md||scratch verdict-no-issue
 triage-cheap.ndjson||handoff triage-scan-inputs
+triage-requester-events.ndjson||handoff triage-requester-ledger
+triage-requester-events.sent.ndjson||handoff triage-requester-ledger
 triage-pool.ndjson||handoff triage-scan-inputs
 triage-head.sha||handoff triage-scan-inputs
 triage-commit-subjects.txt||handoff triage-scan-inputs
@@ -144,6 +146,7 @@ jscpd-report|d|scratch-dir scratch-dir
 screenshots|d|scratch-dir scratch-dir
 triage-markers|d|scratch-dir scratch-dir
 triage-apply-bodies|d|scratch-dir scratch-dir
+triage-requester-digest|d|scratch-dir scratch-dir
 epic-merge|d|scratch-dir scratch-dir
 proposal-my-slug|d|scratch-dir scratch-dir
 epic-desc|d|unknown unknown-dir

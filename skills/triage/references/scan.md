@@ -22,6 +22,17 @@ which turns a certified keep into a regroom and an uncertified issue into a hand
 the agent measured, curated `subjects` (3 to 8 paths the next script pass reads), the one-line `evidence` a dialog
 shows, and the full `report`.
 
+## Requester holds
+
+A `needs requester` issue is settled by its hold class, not by its subjects. `awaiting-requester` is never scanned.
+`requester-silent` gets a cancel proposal the script writes itself (`model: script`, `requester_answer: unanswered`):
+the unanswered ask is the whole of the evidence, so no agent reads it. `requester-replied` and `ask-undelivered` go to
+an agent with the fact on the issue line (`REQUESTER HOLD: asked …, answer due …`, or `EARLIER ASK NOT DELIVERED`), and
+the prompt's last question tells it to read the ask and everything after it in full, since the digest cuts each comment
+to one line. A record judged `unanswered` while the answer window is still open is dropped with a `deferred` line in
+the log and no proposal, so the same issue is read again by the first scan after its date; a run in which every record
+is deferred ends with no proposal on disk and still exits 0.
+
 ## Tiers
 
 Certified-lane groups run on the light model (`--model-light`, default sonnet); any light record flagged `escalate` or

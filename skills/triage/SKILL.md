@@ -12,6 +12,14 @@ skill reads every issue against the tree as it stands now and disposes of it on 
 de-prioritize on age**, and never on priority-plus-inactivity: an unprioritized Backlog issue with no comments is the
 normal state of a valid issue here.
 
+**The one clock runs on an unanswered question, never on the issue.** A request the code cannot disambiguate is still
+valid and still unbuildable, and revalidating it forever is noise. When the deep pass finds an issue cannot be specified
+without the person who filed it, apply puts it on the **requester hold** ([issue-spec.md § The `needs requester`
+label](../../standards/issue-spec.md#the-needs-requester-label)): the `needs requester` label, the filer as assignee, a
+due date a week out, and the questions in their own language. The next run after that date cancels it if nothing came
+back, reads the reply if something did, and asks again only about what is still open. The cancel's evidence is the ask
+that went unanswered; the issue's age is never evidence of anything.
+
 It is the pool-level sibling of two skills and reimplements neither: `/spec` grooms one issue through a human interview,
 and `/auto-prep` audits the *certified* pool for fleet safety. Reading the *uncertified* pool against the code — and
 re-reading certified specs for decay — is this skill's whole job.
@@ -55,7 +63,10 @@ just as silently), fetching every issue whose state *type* is triage, backlog, o
 comments, relations, and creator. For each issue it computes:
 
 - **Claim.** Assigned to anyone but the viewer → `claimed`, dropped from every disposition (assignment is a claim); the
-  count is reported.
+  count is reported. The one exception is the requester hold: the assignee of a `needs requester` issue owes an answer
+  and is not working it, so the row is read.
+- **Requester hold.** For a `needs requester` issue: when the ask was posted, the date the answer is due, and whether
+  anything came back since — a comment that is neither a marker nor another ask, or a description edit.
 - **Marker and baseline.** The newest comment starting `triage-revalidated:` (Step 5's format). Its sha is the
   baseline; without one, `createdAt` is.
 - **Subjects.** With a marker, the marker's own `subjects=` list — the previous deep pass curated it. Without one,
@@ -69,12 +80,16 @@ comments, relations, and creator. For each issue it computes:
   mention is almost always the commit that *filed* it (body mentions outnumber subject hits a hundred to one). A hit
   already adjudicated by an earlier run (an ancestor of the marker sha) is not re-flagged.
 
-Each issue gets one class: `claimed`, `unchanged` (marker present, subjects intact, no commits since — **the only
-skip**), `shipped?`, `drifted` (a named subject no longer resolves), `touched` (commits on the subjects since the
-baseline), `no-subjects` (business-filed, never auto-skipped), or `never-revalidated`. The script prints the coverage
-line — `pool N unclaimed · skipped unchanged K · candidates M · never revalidated R` — the per-stage counts and each
-stage's queue heads, and writes `tmp/triage-cheap.ndjson` plus `tmp/triage-head.sha`. Read its output rather than
-re-deriving the numbers.
+Each issue gets one class: `claimed`, `unchanged` (marker present, subjects intact, no commits since), `shipped?`,
+`drifted` (a named subject no longer resolves), `touched` (commits on the subjects since the baseline), `no-subjects`
+(business-filed, never auto-skipped), `never-revalidated`, or one of the four hold classes: `awaiting-requester` (inside
+its answer window, nothing back yet), `requester-replied` (something came back, whatever the date), `requester-silent`
+(past the date, nothing back), and `ask-undelivered` (an ask that never became a hold: the label with no ask or no date,
+or an otherwise-`unchanged` issue whose last marker is `verdict=filer` and whose filer is not the viewer, which is every
+ask posted before the hold existed). **`unchanged` and `awaiting-requester` are the only skips.** The script prints the
+coverage line — `pool N unclaimed · skipped unchanged K · waiting on requesters W · candidates M · never revalidated
+R` — the holds with each requester and date, the per-stage counts and each stage's queue heads, and writes
+`tmp/triage-cheap.ndjson` plus `tmp/triage-head.sha`. Read its output rather than re-deriving the numbers.
 
 ## Step 3: Scan — the unattended deep pass
 
@@ -88,6 +103,12 @@ Read [references/scan.md](references/scan.md) for what a run does, the model tie
 or a current `applied/` one skips the issue; `--force` re-scans; `--max-groups 1 --ids A,B` is the trial run), why a
 refused call stops it with exit 3, and the in-session variant for targeted mode. `triage-scan.sh --summary` prints the
 counts by disposition and the non-keep lists with evidence; progress and cost go to `tmp/triage-scan.log`.
+
+The scan also settles the requester holds. A `requester-silent` row gets its cancel proposal from the script, with no
+agent: the unanswered ask is the whole of the evidence. A `requester-replied` row goes to an agent, which reads the
+reply against the questions and records `requester_answer` — `answered` (the issue moves on to certify or hand-to-spec),
+`partial` (an ask-filer proposal carrying only what is still open), `unanswered` or `withdrawn` (cancel). A reply judged
+`unanswered` before the date leaves no proposal at all, so the issue is read again once the date has passed.
 
 **After a project convention changes direction, sweep the certified lane with `--include-unchanged --force`.** The
 script pass skips an issue whose own subjects have not moved, and a rule change moves none of them, so every spec the
@@ -118,7 +139,13 @@ let the next scan re-read the issue.
 - **Cancel** — the request no longer applies or was satisfied by *other* work. Post the evidence comment first
   (`~/.claude/scripts/linear-post.sh comment <ID> tmp/triage-<id>.md`, naming the commit or issue that resolved it,
   with plain issue URLs for mentions — gotcha #20), then `~/.claude/scripts/linear-set-state.sh Canceled <IDs>` as one
-  verified batch. Never a cancel without an evidence line.
+  verified batch. Never a cancel without an evidence line. **An unanswered requester ask is its own cancel group**
+  (`requester_answer: unanswered`): present it apart from the others, each line naming the requester, the ask date and
+  the due date, and for a reply judged no answer, the reply itself, since that judgment is the user's to overrule. The
+  applier re-reads each held issue live before it cancels: an answer that arrived after the scan drops the proposal for
+  the next scan, and nothing unanswered is canceled before its date. The comment says how to reopen (answer, then move
+  the issue back to the status it was canceled from, which the comment and the requester's message name), and the hold
+  comes off with the cancel.
 - **Ship-close** — the issue's *own* implementation shipped under its id and the state never moved. `git tag --contains
   <sha>` decides: in a release tag → `linear-set-state.sh Done`; on main but unreleased → `Ready for Release`. Never
   Cancel a shipped issue.
@@ -146,9 +173,21 @@ let the next scan re-read the issue.
   hold and no `security`/`human`/`epic` label is present; then Step 5's edges and a certification comment. **State is
   the batch's one question:** an inbox issue lands in Backlog by default — the human curates Planned. A long candidate
   list may instead go to `/spec` in bulk.
-- **Ask the filer** — post a comment addressed to the filer by name with the proposal's questions (at most three) and
-  what each candidate surface does today, then `linear-add-label.sh <ID> 'needs decision'` so no fleet ranking reaches
-  it. State unchanged.
+- **Ask the filer** — `triage-apply.sh --disposition ask-filer` puts an issue someone else filed on the requester
+  hold, in this order so a half-applied ask can never promise a cancel nobody is assigned to answer: the hold
+  (`scripts/triage-requester.sh hold`: the `needs requester` label on, an earlier ask's `needs decision` off, the filer
+  assigned, the due date set, confirmed from the mutation's answer), the marker, then the ask last, so it is the newest
+  thing on the issue. The ask's first line is `**Answer needed by <date>, or this request will be canceled.**`, which
+  the script pass parses, followed by a one-line lead, the proposal's questions, and one closing line telling the
+  requester to reply in a comment and then unassign themself (the hold is keyed on the label and the reply, so that
+  takes an answered issue off their list without waiting for the next run). Nothing else goes in it: a business reader answers a short ask and skips a long one, so the engineering
+  evidence stays in the marker and the report in the applied proposal. The applier refuses an ask of more than three
+  questions or with one over 160 characters; read the questions before approving the batch, and shorten in the
+  proposal file, with the user's approval of the wording, any that is refused or names a file, a class or a field.
+  The window is seven days (`--due` overrides); state is unchanged, so an issue asked while in Triage stays in Triage
+  until it is answered. A proposal for an issue already on the hold is a follow-up round: the same writes with a new
+  date. An issue **the viewer** filed gets no hold: its questions go in the dialog, and what stays open takes
+  `needs decision`, the keeper's own queue.
 - **Regroom** (certified) — subjects renamed with the defect intact → keep `specified`; the marker records the new
   names. A criterion now satisfied, a census that moved, a mechanism-exclusion the code falsified →
   `~/.claude/scripts/linear-remove-label.sh <ID> specified` with a comment naming what changed, listed for `/spec`. A
@@ -164,8 +203,23 @@ let the next scan re-read the issue.
 - **Epic** — stays open with open children even when its own brief shipped (the house auto-closes it when every child
   is terminal); a stale brief is a regroom note.
 
-Never touch In Progress, In Review, or any assignee. After a proposal is applied, move its file to
-`tmp/triage-proposals/applied/` so a resumed apply session does not re-present it.
+Never touch In Progress, In Review, or any assignee other than the requester a hold assigns and releases. After a
+proposal is applied, move its file to `tmp/triage-proposals/applied/` so a resumed apply session does not re-present it.
+
+**A verdict other than ask-filer on a held issue releases the hold** — label off, due date cleared, the requester
+unassigned unless someone else has since taken the issue. The appliers do this for every disposition they write
+(`triage-apply-markers.sh` for keep, hand-to-spec and narrow); the hand-run Certify pass owes
+`scripts/triage-requester.sh release <ID>` itself.
+
+**Tell the requesters, once, after the batches.** Every ask and every unanswered cancel was appended to
+`tmp/triage-requester-events.ndjson`. Run `zsh ~/.claude/skills/triage/scripts/triage-requester-notify.sh --dry-run`,
+show the user each requester's message, and on their yes run it without the flag (exit 2 on the dry run names a
+requester the hook cannot reach yet: settle that first, since the real run would message everyone else and skip them).
+It writes one message per requester
+(new questions, what is still waiting, what was canceled) and hands each to the project's delivery hook,
+`.claude/triage-notify.sh <email> <file>`; a requester whose delivery fails keeps their events for the next run, and
+exit 4 means the project has no hook, so relay the message files yourself or say that nobody was told. A requester with
+nothing new this run gets no message: an ask is made once, never repeated as a reminder.
 
 ## Step 5: Collision edges, marker, report
 
@@ -195,15 +249,18 @@ Build the bodies from the proposals in one zsh loop and post each with `linear-p
 anywhere local — a `tmp/` ledger is invisible to the next machine and to the team.
 
 **Report**, in this order: coverage (the script pass's line, what the scan covered, what remains unproposed);
-dispositions applied, grouped (canceled and ship-closed with the resolving commit or release, duplicates, narrowed,
-certified with labels and edges, regroom flags, related edges); waiting on people (ask-the-filer issues by filer, the
-hand-to-/spec list with each one's open question); found in passing; milestones (`Planned: every issue revalidated at
-<sha>.`).
+dispositions applied, grouped (canceled and ship-closed with the resolving commit or release, canceled as unanswered
+by requester, duplicates, narrowed, certified with labels and edges, regroom flags, related edges); waiting on people
+(requester holds by requester with each due date, who was messaged and who was not, the hand-to-/spec list with each
+one's open question); found in passing; milestones (`Planned: every issue revalidated at <sha>.`).
 
 ## What this skill must NOT do
 
 - **No age-based or priority-based closes.** Staleness is measured against the code; "no update in 30 days" and "P4 with
-  no activity" are not evidence of anything.
+  no activity" are not evidence of anything. The requester hold is not an exception: it cancels on a specific question
+  put to a named person and left unanswered past a stated date, and an issue nobody was asked about has no clock.
+- **No hold on the script's say-so, and no cancel before the date.** Only the deep pass's ask-filer verdict, approved
+  in the dialog, starts a hold; description length, age and missing labels never do.
 - **No `stalled` label for staleness** — it is `/auto`'s pipeline-failure marker.
 - **No implementation planning** in a certified draft — WHAT, never HOW (`standards/issue-spec.md`).
 - **No persistent claims** — no assignee writes, no In Progress, no branches.

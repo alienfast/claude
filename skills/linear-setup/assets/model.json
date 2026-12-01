@@ -173,6 +173,14 @@
       "required": true
     },
     {
+      "name": "needs requester",
+      "color": "#f2994a",
+      "description": null,
+      "isGroup": false,
+      "parent": null,
+      "required": true
+    },
+    {
       "name": "reflection",
       "color": "#95a2b3",
       "description": null,
@@ -621,6 +629,52 @@
                       "parent": {
                         "name": {
                           "eq": "needs decision"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "preferences": {
+        "layout": "board",
+        "showTriageIssues": true
+      },
+      "favorite": true
+    },
+    {
+      "name": "${TEAM_NAME}: Needs Requester",
+      "description": "Issues in the ${TEAM_NAME} team waiting on an answer from the person who filed them",
+      "icon": "Users",
+      "color": "#bec2c8",
+      "filterData": {
+        "and": [
+          {
+            "team": {
+              "id": {
+                "in": [
+                  "${TEAM_ID}"
+                ]
+              }
+            }
+          },
+          {
+            "labels": {
+              "and": [
+                {
+                  "or": [
+                    {
+                      "name": {
+                        "eq": "needs requester"
+                      }
+                    },
+                    {
+                      "parent": {
+                        "name": {
+                          "eq": "needs requester"
                         }
                       }
                     }

@@ -112,6 +112,13 @@ assigned to anyone other than you is therefore **never a candidate**, not for ce
 foreign-assigned issues are hidden from every ranking with a trailing hidden-count note (`--include-claimed` restores
 them for inspection); issues assigned to the viewer rank tier 1.
 
+### The requester on a `needs requester` hold is not working the issue
+
+`/triage` assigns an issue to the person who filed it when it cannot be specified without their answer
+([issue-spec.md](issue-spec.md#the-needs-requester-label)). That assignee owes an answer and has claimed nothing. Every
+pickup path still hides the issue as claimed, which is the intended effect while the question is open; `/triage` alone
+reads past the assignee, keyed on the label, and it removes the assignment when it releases the hold.
+
 ### A self-claim does not hide an issue — it promotes it
 
 That hiding is asymmetric, deliberately: `next-candidates.sh` drops issues assigned to **someone else** and keeps issues

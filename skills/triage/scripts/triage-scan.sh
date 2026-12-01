@@ -33,6 +33,12 @@
 # Resumable: an issue with a pending proposal is skipped (unless --force), and so is one with an applied proposal the
 # pool file predates; `claimed` rows are never scanned, and `unchanged` rows only under --include-unchanged. Re-run after
 # a crash, or after an apply session, and it continues. Cost and duration per group go to DIR/triage-scan.log.
+#
+# Requester holds (label `needs requester`): an `awaiting-requester` row is inside its answer window and is never scanned.
+# A `requester-silent` row gets its cancel proposal written here, without an agent: the evidence is the unanswered ask, which
+# the script pass already measured. A `requester-replied` row goes to an agent, which judges whether the reply answers the
+# questions; a reply it judges no answer at all is dropped without a proposal while the window is still open, so the next
+# scan reads the issue again once the date has passed.
 set -o pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 HERE=${0:A:h}
@@ -69,14 +75,31 @@ if [ "$SUMMARY" -eq 1 ]; then
   exit 0
 fi
 
+# A run can end with no proposal on disk (every record deferred, or every group failed), and an unmatched glob aborts a zsh script.
+proposal_count() { local files=("$PROP"/[A-Z]*-*.json(N)); echo ${#files[@]}; }
+
+# ---- requester-silent rows: the script writes the cancel proposal ------------------------------
+TODAY=$(date +%F)
+in_scope() {   # $1 = id, $2 = stage: the --ids and --stage filters, shared by the minted proposals and the agent selection
+  if [ -n "$IDS" ]; then case ",$IDS," in *",$1,"*) ;; *) return 1 ;; esac; fi
+  case "$STAGE" in all) ;; planned) [ "$2" = "Planned" ] || [ "$2" = "Todo" ] || return 1 ;; backlog) [ "$2" = "Backlog" ] || return 1 ;; triage) [ "$2" = "Triage" ] || return 1 ;; esac
+}
+jq -c 'select(.class == "requester-silent")' "$CHEAP" | while IFS= read -r row; do
+  id=$(printf '%s' "$row" | jq -r '.id'); in_scope "$id" "$(printf '%s' "$row" | jq -r '.stage')" || continue
+  [ "$FORCE" -eq 0 ] && [ -s "$PROP/$id.json" ] && continue
+  printf '%s' "$row" | jq --arg sha "$(git rev-parse --short=10 HEAD)" --arg at "$(date -u +%FT%TZ)" '{id, verdict: "NEEDS-FILER", disposition: "cancel", requester_answer: "unanswered",
+    evidence: "Asked \(.creator_email) on \(.ask_at[:10]); the answer was due \(.due); no comment and no description edit since.",
+    subjects: (.subjects // []), convention_conflicts: [], escalate: false, report: "", sha: $sha, model: "script", group: "requester-silent", scanned_at: $at}' >| "$PROP/$id.json"
+  echo "  $id: cancel proposal written (asked $(printf '%s' "$row" | jq -r '.ask_at[:10]'), due $(printf '%s' "$row" | jq -r '.due'), no answer)"
+done
+
 # ---- selection and ordering -------------------------------------------------------------------
 stage_rank() { case "$1" in Planned|Todo) echo 0 ;; Backlog) echo 1 ;; Triage) echo 2 ;; *) echo 3 ;; esac; }
-class_rank() { case "$1" in 'shipped?') echo 0 ;; drifted) echo 1 ;; touched) echo 2 ;; no-subjects) echo 3 ;; never-revalidated) echo 4 ;; *) echo 9 ;; esac; }
+class_rank() { case "$1" in requester-replied|'shipped?') echo 0 ;; drifted) echo 1 ;; touched) echo 2 ;; no-subjects|ask-undelivered) echo 3 ;; never-revalidated) echo 4 ;; *) echo 9 ;; esac; }
 sel=$(mktemp)
-jq -c --argjson unchanged "$UNCHANGED" 'select(.claimed|not) | select($unchanged == 1 or .class != "unchanged")' "$CHEAP" | while IFS= read -r row; do
+jq -c --argjson unchanged "$UNCHANGED" 'select(.claimed|not) | select($unchanged == 1 or .class != "unchanged") | select(.class != "awaiting-requester" and .class != "requester-silent")' "$CHEAP" | while IFS= read -r row; do
   id=$(printf '%s' "$row" | jq -r '.id'); st=$(printf '%s' "$row" | jq -r '.stage'); ln=$(printf '%s' "$row" | jq -r '.lane'); cl=$(printf '%s' "$row" | jq -r '.class')
-  if [ -n "$IDS" ]; then case ",$IDS," in *",$id,"*) ;; *) continue ;; esac; fi
-  case "$STAGE" in all) ;; planned) [ "$st" = "Planned" ] || [ "$st" = "Todo" ] || continue ;; backlog) [ "$st" = "Backlog" ] || continue ;; triage) [ "$st" = "Triage" ] || continue ;; esac
+  in_scope "$id" "$st" || continue
   case "$LANE" in both) ;; certified|uncertified) [ "$ln" = "$LANE" ] || continue ;; esac
   [ "$FORCE" -eq 0 ] && [ -s "$PROP/$id.json" ] && continue
   # applied/ is never cleared, so its mere presence cannot mean "done". A row whose marker_sha differs from the applied proposal's sha was read before
@@ -90,7 +113,7 @@ jq -c --argjson unchanged "$UNCHANGED" 'select(.claimed|not) | select($unchanged
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(stage_rank "$st")" "$lr" "$area" "$(class_rank "$cl")" "$id" "$ln" "$st" >> "$sel"
 done
 total=$(wc -l < "$sel" | tr -d ' ')
-[ "$total" -gt 0 ] || { echo "nothing to scan (all proposed, unchanged, or claimed)"; rm -f "$sel"; exit 0; }
+[ "$total" -gt 0 ] || { echo "nothing to scan (all proposed, unchanged, claimed, or waiting on a requester)"; rm -f "$sel"; exit 0; }
 sort -t$'\t' -k1,1n -k2,2n -k3,3 -k4,4n -k5,5V "$sel" >| "$sel.sorted"
 
 # ---- group builder: chunks of GROUP within (stage, lane) --------------------------------------
@@ -115,7 +138,10 @@ run_group() {   # $1 = group index, $2 = model, $3 = comma ids
   for id in ${(s:,:)ids}; do
     [ -s "$OUT/triage-digest-$id.md" ] || ~/.claude/scripts/linear-context.sh "$id" >| "$OUT/triage-digest-$id.md" 2>/dev/null
     row=$(jq -c --arg id "$id" 'select(.id==$id)' "$CHEAP" | head -1)
-    lines+="- $id — $(printf '%s' "$row" | jq -r '"\(.title) (\(.stage)/\(.lane); labels: \([.labels[]]|join(",")); filed \(.created[:10]) by \(.creator))"')"$'\n'
+    lines+="- $id — $(printf '%s' "$row" | jq -r '"\(.title) (\(.stage)/\(.lane); labels: \([.labels[]]|join(",")); filed \(.created[:10]) by \(.creator))"
+      + (if .class == "requester-replied" then " — REQUESTER HOLD: asked \(.ask_at[:10]), answer due \(.due), ask number \(.ask_rounds); \(.replies) comment(s) and \(.desc_edits) description edit(s) since the ask"
+         elif .class == "ask-undelivered" or (.earlier_ask // false) then " — EARLIER ASK NOT DELIVERED: an earlier run asked the filer, or labeled the issue for them, with no dated ask assigned to them"
+         else "" end)')"$'\n'
   done
   local prompt; prompt=$(<"$HERE/scan-prompt.md"); prompt=${prompt//\{\{OUT\}\}/$OUT}; prompt=${prompt//\{\{ISSUES\}\}/$lines}
   local t0=$(date +%s) raw="$PROP/raw/group-$gi-$model.json"
@@ -137,7 +163,15 @@ run_group() {   # $1 = group index, $2 = model, $3 = comma ids
   fi
   local sha; sha=$(jq -r '.structured_output.sha' "$raw")
   jq -c --arg sha "$sha" --arg model "$model" --arg gi "$gi" --arg at "$(date -u +%FT%TZ)" '.structured_output.issues[] | . + {sha: $sha, model: $model, group: $gi, scanned_at: $at}' "$raw" | while IFS= read -r rec; do
-    id=$(printf '%s' "$rec" | jq -r '.id'); printf '%s\n' "$rec" | jq '.' >| "$PROP/$id.json"
+    id=$(printf '%s' "$rec" | jq -r '.id')
+    if [ "$(printf '%s' "$rec" | jq -r '.requester_answer // ""')" = unanswered ]; then
+      due=$(jq -r --arg id "$id" 'select(.id==$id and .hold) | .due // ""' "$CHEAP" | head -1)
+      if [ -n "$due" ] && [[ ! "$TODAY" > "$due" ]]; then
+        rm -f "$PROP/$id.json"; printf 'deferred\t%s\tthe reply answers nothing and the window is open until %s\n' "$id" "$due" >> "$LOG"
+        echo "  $id: no proposal — the reply answers none of the questions and the answer window is open until $due"; continue
+      fi
+    fi
+    printf '%s\n' "$rec" | jq '.' >| "$PROP/$id.json"
   done
   printf 'group\t%s\t%s\t%s\t%s\t%s\tok issues=%s\n' "$gi" "$model" "$ids" "${cost:-0}" "$dur" "$ok" >> "$LOG"
   echo "  group $gi ($model): $ok records, \$$cost, $((dur/1000))s — $(jq -r '.structured_output.issues[] | "\(.id)=\(.disposition)"' "$raw" | paste -sd ' ' -)"
@@ -155,9 +189,9 @@ for g in "${groups[@]}"; do
   done_groups=$((done_groups+1)); [ "$MAXG" -gt 0 ] && [ "$done_groups" -ge "$MAXG" ] && break
 done
 wait
-[ -f "$PROP/.stop" ] && { echo "run stopped on a refusal; $(ls "$PROP"/[A-Z]*-*.json 2>/dev/null | wc -l | tr -d ' ') proposals on disk"; exit 3; }
+[ -f "$PROP/.stop" ] && { echo "run stopped on a refusal; $(proposal_count) proposals on disk"; exit 3; }
 # ---- escalations: light-tier records that are not a confident keep re-run on the full model ----
-for f in "$PROP"/[A-Z]*-*.json; do
+for f in "$PROP"/[A-Z]*-*.json(N); do
   [ -s "$f" ] || continue
   if [ "$(jq -r --arg l "$LIGHT" 'select(.model==$l) | select(.escalate or .disposition != "keep") | .id' "$f")" != "" ]; then escalate_ids+=("$(jq -r '.id' "$f")"); fi
 done
@@ -172,5 +206,5 @@ if [ ${#escalate_ids[@]} -gt 0 ] && [ "$LIGHT" != "$FULL" ]; then
   wait
   [ -f "$PROP/.stop" ] && { echo "escalation stopped on a refusal — re-run after the reset"; exit 3; }
 fi
-echo "scan done — $(ls "$PROP"/[A-Z]*-*.json 2>/dev/null | wc -l | tr -d ' ') proposals; log: $LOG"
+echo "scan done — $(proposal_count) proposals; log: $LOG"
 awk -F'\t' '/^group/ {c+=$5; d+=$6; g++; if ($7 ~ /FAILED/) f++} END {printf "groups=%d failed=%d cost=$%.2f\n", g, f, c}' "$LOG"

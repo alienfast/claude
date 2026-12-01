@@ -15,8 +15,17 @@
 # subjects since the baseline, the commit-subject test (a commit whose SUBJECT LINE leads with the id),
 # body-only mentions, and a class:
 #   claimed | unchanged | shipped? | drifted | touched | no-subjects | never-revalidated
+#   | awaiting-requester | requester-replied | requester-silent | ask-undelivered
 # `drifted` means a named subject no longer resolves (a rename or removal signal); `touched` means commits
-# landed on the subjects since the baseline. Only `unchanged` is a skip; the deep pass reads the rest.
+# landed on the subjects since the baseline. `unchanged` and `awaiting-requester` are the skips; the deep pass
+# reads the rest, except `requester-silent`, whose cancel proposal triage-scan.sh writes without an agent.
+#
+# The requester hold (label `needs requester`, facts from requester-facts.jq): the assignee there is the person who
+# owes an answer, not a worker, so the row is never `claimed`. Inside its answer window with nothing from the
+# requester it is `awaiting-requester`; a later comment or description edit makes it `requester-replied` at once;
+# past the due date with neither it is `requester-silent`. `ask-undelivered` is an ask that never became a hold:
+# the label without an ask comment or a date, or an `unchanged` row whose last marker is verdict=filer on an issue
+# someone other than the viewer filed (every ask posted before the hold existed).
 #
 # Identifier normalization (measured 2026-09-22 on BF, where 72 of 518 unresolved tokens carried a
 # line suffix and every checked `unresolved` in the Planned stage but two was a rename or a false
@@ -27,6 +36,7 @@
 set -o pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 
+HERE=${0:A:h}
 TEAM=""; OUT="tmp"; IDS=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -43,7 +53,7 @@ mkdir -p "$OUT"
 POOL="$OUT/triage-pool.ndjson"; CHEAP="$OUT/triage-cheap.ndjson"
 MAX_FILES_PER_IDENT=10; MAX_IDENTS=8; MAX_SUBJECTS=15
 
-FIELDS='identifier title description createdAt updatedAt url creator{name email} assignee{email} priority state{name type} labels{nodes{name}} parent{identifier} relations{nodes{type relatedIssue{identifier state{name}}}} inverseRelations{nodes{type issue{identifier state{name}}}} comments(first:50){nodes{createdAt body user{name}}}'
+FIELDS='identifier title description createdAt updatedAt url creator{name email} assignee{email} dueDate priority state{name type} labels{nodes{name}} parent{identifier} relations{nodes{type relatedIssue{identifier state{name}}}} inverseRelations{nodes{type issue{identifier state{name}}}} comments(first:50){nodes{createdAt body url user{name}}}'
 
 echo "== step 1: fetch pool ($TEAM) =="
 : >| "$POOL"
@@ -70,6 +80,7 @@ echo "pool rows: $(wc -l < "$POOL" | tr -d ' ')  viewer: $ME"
 
 echo "== step 2: cheap pass =="
 HEAD_SHA=$(git rev-parse --short=10 HEAD)
+TODAY=$(date +%F)
 printf '%s\n' "$HEAD_SHA" >| "$OUT/triage-head.sha"
 git log --all --format='%h %s' >| "$OUT/triage-commit-subjects.txt"
 git log --all --format='%h %s%n%b' >| "$OUT/triage-commit-bodies.txt"
@@ -81,10 +92,21 @@ while IFS= read -r row; do
   id=$(printf '%s' "$row" | jq -r '.identifier')
   created=$(printf '%s' "$row" | jq -r '.createdAt')
   assignee=$(printf '%s' "$row" | jq -r '.assignee.email // ""')
-  claimed=false; [ -n "$assignee" ] && [ "$assignee" != "$ME" ] && claimed=true
+  creator_email=$(printf '%s' "$row" | jq -r '.creator.email // ""')
+  hold=$(printf '%s' "$row" | jq -r '[.labels.nodes[].name] | index("needs requester") != null')
+  if [ "$hold" = true ]; then
+    hist=$(linear-cli api query -q -o json -v id="$id" 'query($id:String!){issue(id:$id){history(first:50){nodes{createdAt updatedDescription}}}}' | jq -c '.data.issue.history // {nodes: []}')
+    [ -n "$hist" ] || { echo "ERROR: could not read $id's history (a description edit is a requester's answer)" >&2; exit 2; }
+    row=$(printf '%s' "$row" | jq -c --argjson h "$hist" '. + {history: $h}')
+  fi
+  rf=$(printf '%s' "$row" | jq -c --arg today "$TODAY" -f "$HERE/requester-facts.jq")
+  claimed=false; [ -n "$assignee" ] && [ "$assignee" != "$ME" ] && [ "$hold" != true ] && claimed=true
   marker=$(printf '%s' "$row" | jq -r '[.comments.nodes[] | select(.body | startswith("triage-revalidated:"))] | sort_by(.createdAt) | last | .body // ""' | head -1)
-  msha=""; mdate=""
-  if [ -n "$marker" ]; then msha=$(printf '%s' "$marker" | awk '{print $2}'); mdate=$(printf '%s' "$marker" | awk '{print $3}'); fi
+  msha=""; mdate=""; mverdict=""
+  if [ -n "$marker" ]; then
+    msha=$(printf '%s' "$marker" | awk '{print $2}'); mdate=$(printf '%s' "$marker" | awk '{print $3}')
+    mverdict=$(printf '%s' "$marker" | sed -n 's/.* verdict=\([a-z-]*\).*/\1/p')
+  fi
   text=$(printf '%s' "$row" | jq -r '[.title, (.description // ""), (.comments.nodes[] | select(.body | startswith("triage-revalidated:") | not) | .body)] | join("\n")')
 
   # Explicit paths: slash-bearing tokens that exist on disk (line locators and trailing punctuation stripped).
@@ -158,25 +180,35 @@ while IFS= read -r row; do
   done
   bodyhits=$(grep -cE "\b${id}\b" "$OUT/triage-commit-bodies.txt")
 
-  if [ "$claimed" = true ]; then cls="claimed"
+  if [ "$hold" = true ]; then
+    if [ "$(printf '%s' "$rf" | jq -r '.ask_at == null or .due == null')" = true ]; then cls="ask-undelivered"
+    elif [ "$(printf '%s' "$rf" | jq -r '.replies + .desc_edits > 0')" = true ]; then cls="requester-replied"
+    elif [ "$(printf '%s' "$rf" | jq -r '.overdue')" = true ]; then cls="requester-silent"
+    else cls="awaiting-requester"; fi
+  elif [ "$claimed" = true ]; then cls="claimed"
   elif [ -n "$shipped" ]; then cls="shipped?"
   elif [ ${#unresolved[@]} -gt 0 ]; then cls="drifted"
   elif [ -n "$marker" ] && [ ${#subjects[@]} -gt 0 ] && [ "$changed" -eq 0 ]; then cls="unchanged"
   elif [ ${#subjects[@]} -eq 0 ]; then cls="no-subjects"
   elif [ "$changed" -gt 0 ]; then cls="touched"
   else cls="never-revalidated"; fi
+  # An ask posted before the hold existed, or one whose hold never landed: a fact of its own, since the row's class may be touched or drifted.
+  earlier=false; [ "$hold" != true ] && [ "$mverdict" = filer ] && [ -n "$creator_email" ] && [ "$creator_email" != "$ME" ] && earlier=true
+  if [ "$cls" = unchanged ] && [ "$earlier" = true ]; then cls="ask-undelivered"; fi
 
   jq -cn --arg id "$id" --arg cls "$cls" --arg created "$created" --arg claimed "$claimed" \
     --arg marker "$marker" --arg msha "$msha" --arg mdate "$mdate" --arg base "$base" \
     --argjson changed "$changed" --arg shipped "$shipped" --argjson bodyhits "$bodyhits" \
     --argjson subjects "$(printf '%s\n' "${subjects[@]}" | grep . | jq -R . | jq -s .)" \
     --argjson unresolved "$(printf '%s\n' "${unresolved[@]}" | grep . | jq -R . | jq -s .)" \
-    --argjson row "$row" \
+    --argjson row "$row" --argjson rf "$rf" --arg mverdict "$mverdict" --arg earlier "$earlier" \
     '{id:$id, class:$cls, stage:$row.state.name, state_type:$row.state.type,
       lane:(if ([$row.labels.nodes[].name]|index("specified")) then "certified" else "uncertified" end),
       labels:[$row.labels.nodes[].name], priority:$row.priority, created:$created, claimed:($claimed=="true"),
       creator:$row.creator.name, creator_email:$row.creator.email, title:$row.title, url:$row.url,
-      marker:$marker, marker_sha:$msha, marker_date:$mdate, base:$base, changed:$changed,
+      assignee:($row.assignee.email // null), hold:$rf.hold, ask_at:$rf.ask_at, ask_url:$rf.ask_url, due:$rf.due, ask_rounds:$rf.rounds,
+      replies:$rf.replies, desc_edits:$rf.desc_edits, earlier_ask:($earlier=="true"),
+      marker:$marker, marker_verdict:$mverdict, marker_sha:$msha, marker_date:$mdate, base:$base, changed:$changed,
       shipped_subject:$shipped, body_mentions:$bodyhits, subjects:$subjects, unresolved:$unresolved,
       ncomments:($row.comments.nodes|length), parent:($row.parent.identifier // null)}' >> "$CHEAP"
   [ $((n % 50)) -eq 0 ] && echo "  ...$n"
@@ -188,8 +220,11 @@ pool=$(jq -rs '[.[] | select(.claimed|not)] | length' "$CHEAP")
 claimed=$(jq -rs '[.[] | select(.claimed)] | length' "$CHEAP")
 unchanged=$(jq -rs '[.[] | select(.class=="unchanged")] | length' "$CHEAP")
 never=$(jq -rs '[.[] | select((.claimed|not) and .marker=="")] | length' "$CHEAP")
-echo "pool $pool unclaimed ($claimed claimed by others dropped) · skipped unchanged $unchanged · candidates $((pool-unchanged)) · never revalidated $never"
+waiting=$(jq -rs '[.[] | select(.class=="awaiting-requester")] | length' "$CHEAP")
+echo "pool $pool unclaimed ($claimed claimed by others dropped) · skipped unchanged $unchanged · waiting on requesters $waiting · candidates $((pool-unchanged-waiting)) · never revalidated $never"
 jq -rs 'group_by(.class) | map("  \(.[0].class): \(length)") | .[]' "$CHEAP"
+echo "== requester holds (label needs requester; requester · answer due · class) =="
+jq -rs '.[] | select(.hold) | "  \(.id)\t\(.creator_email)\t\(.due // "no date")\t\(.class)\t\(.title[:60])"' "$CHEAP"
 echo "== by stage/lane (unclaimed) =="
 jq -rs '[.[] | select(.claimed|not)] | group_by(.stage + "/" + .lane) | map("  \(.[0].stage)/\(.[0].lane): \(length)") | .[]' "$CHEAP"
 echo "== queue heads (no marker first, oldest first; certified lane first within a stage) =="

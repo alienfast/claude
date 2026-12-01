@@ -25,7 +25,8 @@
 #                 integration branch is gone (resume needs the branch).
 #   handoff   scan-time inputs and reports the interactive triage and test-sweep apply sessions read later
 #             (triage-*.ndjson/sha/txt, test-sweep-*.tsv/txt, and test-sweep-scan.out/.log, the only home of the
-#             CANDIDATES and COST lines the apply report leads with); aged out at HANDOFF_D days.
+#             CANDIDATES and COST lines the apply report leads with), and the requester messages a triage apply
+#             session still owes (triage-requester-events.ndjson, read by the notify step); aged out at HANDOFF_D days.
 #   cache     reused on presence alone with no freshness check (linear-context-*.md, triage-digest-*.md) or
 #             poll markers a leftover copy would trip (*.done, wait-*.sh): aged out at CACHE_D days, because
 #             a stale copy is worse than an absent one — every writer re-fetches when the file is missing.
@@ -146,6 +147,8 @@ classify() {
     quality-review-verdict-*.md)       echo "state verdict"; return ;;
     triage-cheap.ndjson|triage-pool.ndjson|triage-head.sha|triage-commit-*.txt|triage-ls-files.txt)
                                        echo "handoff triage-scan-inputs"; return ;;
+    triage-requester-events.ndjson|triage-requester-events.sent.ndjson)
+                                       echo "handoff triage-requester-ledger"; return ;;
     test-sweep-*.tsv|test-sweep-*.txt) echo "handoff test-sweep-scan-inputs"; return ;;
     test-sweep-clone-baseline-*.json)  echo "scratch test-sweep-apply-baseline"; return ;;
     linear-context-*.md|triage-digest-*.md)
@@ -160,7 +163,7 @@ classify() {
   esac
   if [ "$kind" = d ]; then
     case "$rel" in
-      qr-fix-base-*|qr-probe-*|screenshots|triage-markers|triage-apply-bodies|pool-pages-*|epic-merge|proposal-*|pr-claude|jscpd-report)
+      qr-fix-base-*|qr-probe-*|screenshots|triage-markers|triage-apply-bodies|triage-requester-digest|pool-pages-*|epic-merge|proposal-*|pr-claude|jscpd-report)
                                        echo "scratch-dir scratch-dir"; return ;;
       *)                               echo "unknown unknown-dir"; return ;;
     esac

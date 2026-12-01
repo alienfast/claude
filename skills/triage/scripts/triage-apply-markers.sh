@@ -10,6 +10,9 @@
 #
 # The marker's sha is the proposal's `sha` (what the agent measured), never HEAD at post time, and its
 # subjects are the proposal's curated list — that is what the next script pass's fast path reads.
+#
+# A marked issue that the script pass saw on the requester hold has its hold released, unless the disposition is
+# ask-filer (a follow-up keeps it): any other verdict means the requester's answer was enough to move the issue on.
 set -o pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 OUT="tmp"; DISP="keep,hand-to-spec"; IDS=""; DRY=0
@@ -22,10 +25,11 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 1 ;;
   esac
 done
-PROP="$OUT/triage-proposals"; mkdir -p "$PROP/applied" "$OUT/triage-markers"
+HERE=${0:A:h}; SCRIPTS=$HERE/../../../scripts
+PROP="$OUT/triage-proposals"; CHEAP="$OUT/triage-cheap.ndjson"; mkdir -p "$PROP/applied" "$OUT/triage-markers"
 verdict_for() { case "$1" in keep) echo keep ;; hand-to-spec) echo spec ;; ask-filer) echo filer ;; regroom) echo regroom ;; narrow) echo narrowed ;; certify) echo certified ;; *) echo "$1" ;; esac; }
 ok=0; fail=0; skipped=0
-for f in "$PROP"/[A-Z]*-*.json; do
+for f in "$PROP"/[A-Z]*-*.json(N); do
   [ -s "$f" ] || continue
   id=$(jq -r '.id' "$f"); disp=$(jq -r '.disposition' "$f")
   case ",$DISP," in *",$disp,"*) ;; *) skipped=$((skipped+1)); continue ;; esac
@@ -36,8 +40,11 @@ for f in "$PROP"/[A-Z]*-*.json; do
   body="$OUT/triage-markers/$id.md"
   printf 'triage-revalidated: %s %s verdict=%s subjects=%s\n%s\n' "$sha" "$date" "$(verdict_for "$disp")" "$subjects" "$note" >| "$body"
   if [ "$DRY" -eq 1 ]; then echo "== $id ($disp)"; cat "$body"; continue; fi
-  if ~/.claude/scripts/linear-post.sh comment "$id" "$body" >/dev/null 2>&1; then
+  if "$SCRIPTS/linear-post.sh" comment "$id" "$body" >/dev/null 2>&1; then
     mv "$f" "$PROP/applied/"; ok=$((ok+1)); echo "marked $id ($disp)"
+    if [ "$disp" != ask-filer ] && [ -s "$CHEAP" ] && [ "$(jq -r --arg id "$id" 'select(.id==$id) | .hold // false' "$CHEAP" | sed -n '1p')" = true ]; then
+      verdict=$(zsh "$HERE/triage-requester.sh" release "$id"); echo "  ${verdict%%$'\n'*}"
+    fi
   else fail=$((fail+1)); echo "FAILED $id"; fi
 done
 echo "markers posted=$ok failed=$fail skipped(other dispositions)=$skipped"
