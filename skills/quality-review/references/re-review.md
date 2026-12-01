@@ -42,7 +42,7 @@ to search (e.g. "Also search `apps/app/src/domains/stx/` for any other call site
 `isCoordinator || isClosing || isFlowSender(flow)` instead of importing it from `entityScope.ts`"). A file-scoped
 re-review lets sibling instances surface one at a time across many cycles instead of being caught in one pass.
 
-Broadening is for *finding* the class, not for fixing all of it inside this ticket, and the convergence test cannot
+Broadening is for *finding* the class, not for fixing all of it inside this loop, and the convergence test cannot
 terminate work discovered mid-review. So when a class-shaped sweep is dispatched, require the fix delegation to:
 **(a)** produce a **complete audit list** of examined sites with a disposition for each (fixed / already-guarded /
 deliberately-not, with the reason), so coverage is auditable without re-sweeping; **(b)** **fix only** the sites

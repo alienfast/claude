@@ -9,11 +9,12 @@ sub-step's complete rules, the templates, and the verdict population on early te
 **Severity-carrying deferred items are a second input.** Alongside sub-step 1's Nice-to-Have consolidation, Step 6
 ingests every Critical/High/Medium finding routed out of the fix loop as a deferred item — by Step 5 item 5's
 pre-existing lane and its narrowed-fuel Medium route, by the auto-mode ceiling resolution, and by sub-step 5's own
-re-reviews (the mandatory one and the optional confirmatory one alike). Nothing about them needs consolidating or
-auto-fixing; each takes the reachability test sub-step 6's membership definition sets, and the ones that pass land
-directly in the "Suggested defer as issue" group — the ones that fail it are `Deferred dropped` with a re-open trigger,
-never filed. Sub-step 1's empty-list short-circuit and sub-step 4's entry gate govern the Nice-to-Have lane only and
-never discard them: a run whose entire deferred output is one routed pre-existing High still reaches sub-step 6 and is
+re-reviews (the mandatory one and the optional confirmatory one alike). Nothing about them needs consolidating and none
+enters sub-steps 2–5; each takes the reachability test sub-step 6's membership definition sets, and the ones that pass
+take sub-step 6's fix-before-filing gate, landing in the "Suggested defer as issue" group only when that gate does not
+fix them — the ones that fail the test are `Deferred dropped` with a re-open trigger, never filed. Sub-step 1's
+empty-list short-circuit and sub-step 4's entry gate govern the Nice-to-Have lane only and never discard them: a run
+whose entire deferred output is one routed pre-existing High still reaches sub-step 6, where it is fixed by that gate or
 offered for filing (auto mode's `suggested` default files it).
 
 **Substitution token.** `<ISSUE-ID>` in the templates means the issue ID resolved in Step 1. With none, replace
@@ -218,16 +219,17 @@ entirely if the group is empty** and proceed to sub-step 6. Before applying, emi
     adjacent code (reviewer scope-widening — common for test-coverage and error-path gaps).
   - **Ambiguity resolves to regression.** Mis-calling a true regression "pre-existing" ships a break; mis-calling the
     other way merely reproduces the older, blocking behavior.
-- **Pre-existing C/H/M findings never downgrade the verdict and are never fixed in this pass.** Fixing them re-arms the
-  re-review cycle and breaks convergence — each fix invites a fresh re-review, which surfaces the next adjacent gap,
-  unboundedly. Terminating over them is equally wrong: the main loop already converged without them, so they are
-  discovered work, not a failed review. Route each directly into sub-step 6's "Suggested defer as issue" group as a
-  **severity-carrying deferred item** — severity in the tag slot (`[MEDIUM]`), certified `specified` once its body
-  clears the quality bar there (a draft below the bar is rewritten until it does, or routes `needs decision`; never
-  filed unlabeled), so `/auto`-eligibility follows the bar, not the severity. Do NOT run them through sub-step 2:
-  severity plus the membership definition's reachability test makes them ticket-worthy, a `fix-now` classification
-  would re-enter the fix cycle, and `note-only` would silently drop a real risk. In auto mode they are filed by
-  sub-step 6's `suggested` default; interactively the user can decline them (declined items land in `Deferred dropped`).
+- **Pre-existing C/H/M findings never downgrade the verdict and are never fixed in this pass.** Sub-step 6's
+  fix-before-filing gate, which ends in a bounded confirmation and no re-review, is the only place one is fixed. Fixing
+  them here re-arms the re-review cycle and breaks convergence — each fix invites a fresh re-review, which surfaces the
+  next adjacent gap, unboundedly. Terminating over them is equally wrong: the main loop already converged without them,
+  so they are discovered work, not a failed review. Route each directly to sub-step 6 as a **severity-carrying deferred
+  item** — severity in the tag slot (`[MEDIUM]`), and for one that gate leaves to file, certified `specified` once its
+  body clears the quality bar there (a draft below the bar is rewritten until it does, or routes `needs decision`; never
+  filed unlabeled), so `/auto`-eligibility follows the bar, not the severity. Do NOT run them through sub-step 2: a
+  `fix-now` classification would re-enter this fix cycle, and `note-only` would silently drop a real risk. Those the
+  gate does not fix are filed by sub-step 6's `suggested` default in auto mode; interactively the user can decline them
+  (declined items land in `Deferred dropped`).
 - If the **mandatory** re-review's split leaves any **regression** findings, make exactly **one** corrective pass:
   delegate to `developer` (sonnet-tier) to fix the regressions, then re-run `pnpm check`. Do **not** re-enter Step 5.
   - **Upgrade-on-success exception.** If the corrective pass produces a clean `pnpm check` AND the diff stays scoped to
@@ -259,7 +261,41 @@ entirely if the group is empty** and proceed to sub-step 6. Before applying, emi
 
 ## 6. Offer Linear issues for unfixed items
 
-**Entry gate — skip sub-step 6 entirely if no *fileable* item remains.** Fileable items are exactly the members of the
+**Fix before filing — a mechanical fix is never a ticket.** This gate runs before the entry gate below. It takes each
+would-be member that no lane has yet judged — a pre-existing finding beyond the change, a beyond-scope class sibling,
+sub-step 5's pre-existing split — and asks Step 5 item 5's mechanical question of its fix, per site: no choice between
+valid alternatives, one file (or a spec plus its subject), no public API, schema or contract change, ~<15 lines,
+directly checkable by `pnpm check` plus a targeted run. Doubt files, as doubt resolves to substantive in the loop. An
+item the loop itself judged substantive — a narrowed-fuel Medium, a ceiling survivor, a stop-and-report restructure — is
+not re-judged here.
+
+One that passes is fixed now by the orchestrator, directly, wherever its file lives, files the change never touched
+included. Before editing: run `standards/linear-filing.md` § 1's search (an open issue that already owns the defect
+takes that recipe's same-root-cause branch, never a rival fix), take the snapshot (`fix-delta.md`, token `deferred`,
+which sub-step 5 has finished with), and complete the class by grep across its domain, reading each site before the fix
+lands there (`standards/problem-solving.md` § A precedent is not a safety argument). A class wider than ~5 files files
+whole, as one issue; never a partial sweep. Then apply, run `pnpm check` and the targeted tests, and dispatch ONE
+`Targeted fix confirmation` (`lanes.md`'s template) for the batch, its `Class sweep` line naming the domain searched. In
+`wt` mode the new paths join the expected-dirty hashes before that dispatch (`worktree-hygiene.md`).
+
+The bound is this gate's own. A confirmation is never a review cycle, so no ceiling counts it, and only this bound stops
+the fix-then-look-again loop sub-step 5's rule exists to prevent:
+
+- A red check, or a flag on an applied fix, means that fix was not mechanical (the lane's one-way door): reverse that
+  edit with the Edit tool (never `git restore`: `standards/git.md` § Safe Commands) and file the item with the
+  confirmation's finding in its body. No second attempt.
+- A sibling the sweep missed takes the same fix, and the added delta rides ONE re-confirmation.
+- Whatever that re-confirmation still flags or newly surfaces takes the reachability test and files. The gate never
+  runs twice.
+
+A fixed item is recorded under `Deferred fixed in-session` with its `SEVERITY/origin` tag, renders with the auto-fixed
+items for context, and is never a member. What still files: a fix that needs a choice, a restructure, a contract change,
+more than ~15 lines at a site, or a class too wide to complete. A filing costs a pick, a worktree and a review cycle;
+BF-3269 (2026-11-30) offered a two- or three-line guard in two sibling scripts for filing, the prompt sat unanswered
+overnight, and the fix — a third sibling its confirmation found included — then took minutes.
+
+**Entry gate — after the fix-before-filing gate above, skip the rest of sub-step 6 if no *fileable* item remains.**
+Fileable items are exactly the members of the
 "Suggested defer as issue" group — **membership is defined once, in the render rule below**. If none remain, skip the
 prompt and emit the Output-section verdict block (the schema under `## Output`, not the template below). Skipping does
 **not** exempt the auto-applied items from the verdict: they MUST still be listed under `Deferred fixed in-session:`,
@@ -269,25 +305,27 @@ common case: nothing fileable, no prompt.
 Render the remaining unfixed items with the template below, then ask the question that follows. The render is REQUIRED
 regardless of prompt mechanism — do not collapse to a single sentence; the user is context-switching across parallel
 sessions and cannot scroll back to sub-step 3. Preserve sub-step 3's numbering: auto-applied `fix-now` items appear
-under "Auto-fixed in-session (for context)" with their original numbers, and the severity-carrying items take the next
-numbers in sequence.
+under "Auto-fixed in-session (for context)" with their original numbers, gate-fixed severity-carrying items join them
+there, and the unfixed severity-carrying items take the next numbers in sequence.
 
 **Membership definition — authoritative.** The "Suggested defer as issue" group's membership is defined HERE, once;
 every other site — sub-step 3's pre-check, the entry gate above, the auto-mode paragraph, the filing inputs, and the
 Open-items rescue — points here rather than restating it, so a future fileable class is added here and nowhere else.
 Members: every **severity-carrying deferred item** — routed Critical/High/Medium findings from the sources the "second
-input" note enumerates — rendered with severity in the tag slot (`[MEDIUM]`) **that passes the reachability test**: one
-sentence naming the actor, the surface, and the input that produce the consequence in production, needing no
-coincidence of independent conditions. Severity grades the *mechanism* — the reviewer is told to break things, and a
-real mechanism earns Medium whether or not anyone can reach its consequence — so severity alone is not the gate. A
-mechanism that is real in code but whose consequence needs a near-cap admin reason carrying hundreds of astral
-characters, a superuser demo reset colliding with a rename to a seed label, or two tenants inviting the same brand-new
-label inside a third session's 10s lock stall is not a member: it is `Deferred dropped`, recorded with its **re-open
-trigger** exactly as gate 3 records a non-defect refinement. Audited against the code, a batch of filings from this lane
-with severity as the only gate has been one real bug beside five unreachable mechanisms.
+input" note enumerates — rendered with severity in the tag slot (`[MEDIUM]`) **that passes the reachability test** and
+that the fix-before-filing gate did not fix. The test is one sentence naming the actor, the surface, and the input that
+produce the consequence in production, needing no coincidence of independent conditions. Severity grades the
+*mechanism* — the reviewer is told to break things, and a real mechanism earns Medium whether or not anyone can reach
+its consequence — so severity alone is not the gate. A mechanism that is real in code but whose consequence needs a
+near-cap admin reason carrying hundreds of astral characters, a superuser demo reset colliding with a rename to a seed
+label, or two tenants inviting the same brand-new label inside a third session's 10s lock stall is not a member: it is
+`Deferred dropped`, recorded with its **re-open trigger** exactly as gate 3 records a non-defect refinement. Audited
+against the code, a batch of filings from this lane with severity as the only gate has been one real bug beside five
+unreachable mechanisms.
 
 Never members: a severity-carrying item that fails the reachability test, Nice-to-Have findings of any origin (the lane
-never files), prose-only findings (never fileable), and auto-applied `fix-now` items (already fixed). **Every member
+never files), prose-only findings (never fileable), and auto-applied `fix-now` items and severity-carrying items the
+fix-before-filing gate fixed (already fixed). **Every member
 renders INSIDE the one group**, in one continuous numbering run (if sub-step 3 numbered no items, number from 1) —
 membership in that group is what makes the `suggested` reply and auto mode's default file them. There is **never** a
 second fileable group. Omit a sub-group header entirely if empty; do not print "(none)".
@@ -318,11 +356,11 @@ rationale. If the reviewer emitted no `file:line`, render `file:line: unknown` r
 > including numbers omitted from a comma-list — become `Deferred dropped` in the verdict block, not silently re-added
 > to any other category.
 
-**Auto mode:** do not ask — still render the grouped list (it is the audit trail), then proceed as if the user replied
-`suggested`. Filing the group's full membership keeps discovered work flowing back into Linear for later `/auto`
-iterations without over-filing. If the state-name fallback would need to ask the user, file into the team's default
-state instead and note the deviation in the verdict block — in an unattended run a re-statable issue beats a dropped
-finding.
+**Auto mode, or a command the user queued behind this run** (`~/.claude/CLAUDE.md` § Decisions and anti-patterns): do
+not ask — still render the grouped list (it is the audit trail), then proceed as if the user replied `suggested`.
+Filing the group's full membership keeps discovered work flowing back into Linear for later `/auto` iterations without
+over-filing. If the state-name fallback would need to ask the user, file into the team's default state instead and note
+the deviation in the verdict block — in an unattended run a re-statable issue beats a dropped finding.
 
 Reply semantics:
 

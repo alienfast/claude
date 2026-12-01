@@ -44,7 +44,8 @@ applying the trend gate, lane drain, and provenance resolution — recount from 
    fix-and-re-confirm at the ceiling would be the very loop the ceiling exists to end. (At the **convergence** drain the
    bound splits by lane: a substantive re-route re-arms the loop normally, so none is owed there; a prose one re-arms
    nothing and is bounded by the prose carve-out's own rule in item 5.)
-4. Interactively, render the prompt below. In auto mode, resolve by provenance.
+4. Interactively, render the prompt below. In auto mode, or with a command the user queued behind the run
+   (`~/.claude/CLAUDE.md` § Decisions and anti-patterns), resolve by provenance.
 
 ## The prompt (interactive)
 

@@ -90,9 +90,10 @@ choice-free fix, each is listed per item in the confirmation's `Fixes` and `Clas
 the confirmation's inline diff, so no swept edit lands unverified; **(b) beyond scope** — grep the shared decision across
 its domain (the same named-decision-and-domain form the re-review sweep uses) and route every instance in files the
 change never touched to the pre-existing lane as a **severity-carrying deferred item** carrying the class finding's
-severity — surfaced, never edited, because that is exactly what it is: a pre-existing instance of the defect in code
-outside this loop's scope. Editing it here would be the scope expansion the fix dispatch's sweep boundary exists to
-prevent; leaving it unmentioned is the silent-sibling gap this rule exists to close. The lane's gates still govern the
+severity — surfaced, never edited in the loop, because that is exactly what it is: a pre-existing instance of the defect
+in code outside this loop's scope. Editing it here would be the scope expansion the fix dispatch's sweep boundary exists
+to prevent; leaving it unmentioned is the silent-sibling gap this rule exists to close. Step 6's fix-before-filing gate
+(`deferred-triage.md` § 6) applies a mechanical one once the loop has terminated. The lane's gates still govern the
 completed fix as a whole: if completing the in-scope class blows the size bound or introduces a choice between
 alternatives, the finding was never mechanical — doubt resolves to substantive (in a drain, that lands on Termination's
 dirty-drain withdrawal path). Applies wherever the mechanical lane runs: the fixing phase, the convergence drain, and
@@ -108,7 +109,7 @@ exactly one confirmation to `quality-verifier`:
 Task for quality-verifier: Targeted fix confirmation for PL-13
 Context: Mechanical fixes for the findings below were just applied. Confirm each fix resolves its finding and introduces nothing new in the touched lines. This is a confirmation pass, not a review — do not widen scope.
 Fixes: [finding → fix applied, per item]
-Class sweep: [only when a finding was class-shaped: the shared decision, the domain searched, the in-scope sites completed, and each beyond-scope sibling routed to a deferred filing — omit this line entirely otherwise]
+Class sweep: [only when a finding was class-shaped: the shared decision, the domain searched, the in-scope sites completed, and each beyond-scope sibling routed to Step 6 (when Step 6's fix-before-filing gate issues this confirmation: every site completed) — omit this line entirely otherwise]
 Changed files: [list]
 Fix delta (inline unified diff, captured per the snapshot recipe):
 [the concatenated per-file diffs]
@@ -126,7 +127,8 @@ Its response is judged against that Acceptance, never against the Required findi
   deferred item; everything else is substantive (loop fuel). At the soft ceiling's lane drain the loop cannot re-arm —
   the ceiling's **one-round bound** governs there instead (`soft-ceiling.md`).
 - **The original finding closes on disposition, not on the flag.** It closes when the re-routed problem is
-  dispositioned — that lane's fix landing with a clean check, or the deferred item being filed or dropped — and is then
+  dispositioned — that lane's fix landing with a clean check, or the deferred item being fixed by Step 6's
+  fix-before-filing gate, filed or dropped — and is then
   listed under `Findings resolved` like any other fixed finding. If the run terminates first, it goes to `Open items`
   alongside the flagged problem.
 - **Severity is inherited upward.** The re-entrant carries the severity of the finding whose fix was being confirmed,

@@ -96,6 +96,13 @@ call is needed; hand over in the Complexity Response shape and write the questio
 the code: modify in place, delete aggressively, embrace breaking changes, and leave no backups, duplicates or
 compatibility layers ([standards/technical-debt-prevention.md](standards/technical-debt-prevention.md)).
 
+**A question holds everything queued behind it.** When the user names what runs after the current work ("after the
+finish, run /fleet-launch 3 14h"), a skill prompt in that work takes its documented `auto` default instead of asking
+(`/quality-review`'s filing prompt files `suggested`). Still asked: plan approval, an override of any gate (blocker,
+label, owner, verdict), the cases above, and the last queued command's own prompts. The queue grants no commit or push
+(a step they named, such as `/finish`, carries its own), and a red gate leaves the queued command unrun (2026-11-30: a
+filing prompt about one pre-existing Medium held a fleet launch overnight).
+
 ## Delegation
 
 Delegate work that is independent and large enough to deserve a fresh context; do not delegate what finishes in a

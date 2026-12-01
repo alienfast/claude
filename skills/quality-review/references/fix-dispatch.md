@@ -36,7 +36,7 @@ a severity-carrying deferred item (item 5's deferred machinery), stating in the 
 reported restructure. Never re-dispatch the same finding with instructions to "just do the restructure": an unreviewed
 restructure absorbed mid-loop is scope the issue never asked for.
 
-## Complete-the-class — one principle, four paths, each with its own bound
+## Complete-the-class — one principle, five paths, each with its own bound
 
 A finding that names one site of a duplicated decision is completed as a class, never patched site by site — and every
 handling path carries its own discovery mechanism and its own bound, none borrowing another's:
@@ -49,12 +49,15 @@ handling path carries its own discovery mechanism and its own bound, none borrow
    prose-only definition (`lanes.md` § Prose class completion).
 4. **The mechanical lane** — the orchestrator completes in-scope siblings and defers beyond-scope ones, bounded by the
    change's resolved scope and the lane's own gates (`lanes.md` § Mechanical class completion).
+5. **Step 6's fix-before-filing gate** — once the loop has terminated, the orchestrator completes a routed-out
+   mechanical class across files the change never touched, bounded by that gate's own width and per-site limits
+   (`deferred-triage.md` § 6).
 
 The drains inherit (3) and (4) by routing their survivors through those lanes.
 
 ## A remedy clause names a scope the reviewer may not have read — enumerate before authorizing a deletion
 
-The four paths above all *widen* a fix; nothing bounds one the finding's own phrasing authorized. Reviewers write what
+The five paths above all *widen* a fix; nothing bounds one the finding's own phrasing authorized. Reviewers write what
 they saw — "replace the constant + its two spec examples", "delete that describe block", "drop the helper and its
 callers" — and relaying that phrasing into a `Findings` block turns an observation into an authorization: the delegate
 deletes exactly what it was told to, and "no unrelated changes" cannot bound it because the instruction *is* the scope.
@@ -68,8 +71,9 @@ catches it in.
 
 ## A remedy that names an EXTERNAL artifact is a claim about that artifact — open it before applying
 
-This binds every route that applies a remedy — item 2's fix dispatches, the prose and mechanical lanes, and Step 6's
-`fix-now` lane, where a comment-only remedy auto-applies with no prompt and, under sub-step 5's exemption, no re-review.
+This binds every route that applies a remedy — item 2's fix dispatches, the prose and mechanical lanes, Step 6's
+fix-before-filing gate, and Step 6's `fix-now` lane, where a comment-only remedy auto-applies with no prompt and, under
+sub-step 5's exemption, no re-review.
 Reviewers routinely close a finding by pointing somewhere — "append `tracked in <ID>`", "defer to `<file>` §
 `<section>`", "that is what `<helper>` is for" — and the pointer is the part they are least likely to have opened,
 because the finding was found by reading the code the pointer leads *away* from. A citation that **resolves but does not

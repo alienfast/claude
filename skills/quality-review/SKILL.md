@@ -219,7 +219,7 @@ files, with the template in `references/fix-dispatch.md` — read it when compos
 carries the completion bullets (every enum variant, every sibling within the named files, every `return` on an
 exit-path finding, every input class of a new guard), the scope escape hatch, the no-provenance-decoration bullet, and
 the orchestrator's bounds on applying a remedy: route a stop-and-report yourself, never re-dispatching "just do the
-restructure"; complete a class-shaped finding through one of four bounded paths; enumerate a group member by member
+restructure"; complete a class-shaped finding through one of five bounded paths; enumerate a group member by member
 before authorizing its deletion; open any external artifact a remedy cites and confirm it covers the claim; give a
 wording finding a wording fix only; and sweep the batch for the dispatch's own finding labels before item 3.
 
@@ -284,9 +284,10 @@ finding by lane, per finding — read `references/lanes.md` before the first pro
   the pre-existing bullet's machinery as a **severity-carrying deferred item**, the filing noting it is a defect of this
   change — by cycle 3 the change has had a discovery pass and a full-fuel verification pass, so a late Medium buys a
   filing, not a cycle.
-- **Pre-existing beyond the change**: not fuel, not fixed here — routed out as a **severity-carrying deferred item**
-  into Step 6 sub-step 6's "Suggested defer as issue" group (severity in the tag slot; certified `specified` once its
-  body clears the quality bar, else rewritten or routed `needs decision`, never filed unlabeled), on sub-step 5's terms.
+- **Pre-existing beyond the change**: not fuel, not fixed in the loop — routed out as a **severity-carrying deferred
+  item** to Step 6 sub-step 6, whose fix-before-filing gate applies a mechanical one in-session and whose "Suggested
+  defer as issue" group takes the rest (severity in the tag slot; certified `specified` once its body clears the quality
+  bar, else rewritten or routed `needs decision`, never filed unlabeled), on sub-step 5's terms.
   Step 6 ingests these directly; on exits where Step 6 never runs they are rescued into `Open items`. The same applies
   to narrowed-fuel Mediums.
 - **Ambiguity resolves to regression** — for both deferred exits. A finding leaves the loop only when this loop's own
@@ -322,12 +323,13 @@ Runs once, after the loop terminates with `passed-clean` or `passed-after-fixes`
 skipped, but sub-step 1's consolidated list **and** every severity-carrying deferred item Step 5's deferred routes sent
 out of the loop are appended to the verdict block under `Open items`. Two inputs: the consolidated Nice-to-Have lane,
 and every Critical/High/Medium finding routed out of the loop as a severity-carrying deferred item — the latter is never
-consolidated or auto-fixed; each takes sub-step 6's reachability test and lands in "Suggested defer as issue" or in
-`Deferred dropped` with a re-open trigger, so a run whose entire deferred output is one routed High still reaches
-sub-step 6. Read `references/deferred-triage.md` when either input is non-empty: it carries each sub-step's full rules,
-the templates, and the verdict population on early termination. Sub-step 6 is the step's only prompt (a malformed reply
-is re-prompted once, then falls back to `all`); sub-step 5's regression cap and sub-step 6's create-failure rule can
-downgrade a passing verdict to `terminated-with-open-items`.
+consolidated and never enters sub-steps 2–5; each takes sub-step 6's reachability test and then its fix-before-filing
+gate, landing fixed in-session, in "Suggested defer as issue", or in `Deferred dropped` with a re-open trigger, so a run
+whose entire deferred output is one routed High still reaches sub-step 6. Read `references/deferred-triage.md` when
+either input is non-empty: it carries each sub-step's full rules, the templates, and the verdict population on early
+termination. Sub-step 6 is the step's only prompt (a malformed reply is re-prompted once, then falls back to `all`);
+sub-step 5's regression cap and sub-step 6's create-failure rule can downgrade a passing verdict to
+`terminated-with-open-items`.
 
 1. **Consolidate** every Nice-to-Have from `tmp/quality-review-nth-<issue-lower>.md` (grep the transcript if it is
    missing — `references/verdict-recovery.md`); strip locationless `NOTE:` bullets with a chat note each (Nice-to-Have
@@ -349,16 +351,20 @@ downgrade a passing verdict to `terminated-with-open-items`.
    the touched files, exempt on item 4's terms when the orchestrator applied the whole batch (mechanical items then ride
    one `Targeted fix confirmation`). New Nice-to-Haves: prose-only applied directly, the rest `note-only`, never
    re-fixed. New C/H/M split by provenance (regression implicates this sub-step's delta; ambiguity resolves to
-   regression): pre-existing ones never downgrade the verdict and route straight to sub-step 6's group; regressions get
+   regression): pre-existing ones never downgrade the verdict and route straight to sub-step 6 (its fix-before-filing
+   gate, then its group); regressions get
    exactly one corrective pass and an optional confirmatory re-review that restores `passed-after-fixes` when nothing
    lands as a regression — otherwise Step 6 terminates with `terminated-with-open-items`, implicated fixes and unoffered
    fileable items in `Open items`.
-6. **Offer Linear issues** for what remains fileable — skip when nothing is (the common case). Render the grouped list
-   with sub-step 3's numbering preserved; the "Suggested defer as issue" group's membership is defined there, once:
+6. **Fix what is mechanical, then offer Linear issues** for what remains fileable. The fix-before-filing gate runs
+   first: a severity-carrying deferred item whose fix is mechanical is fixed in-session, files the change never touched
+   included, under that gate's own bound. Skip the prompt when nothing remains (the common case). Render the grouped
+   list with sub-step 3's numbering preserved; the "Suggested defer as issue" group's membership is defined there, once:
    every severity-carrying deferred item that passes the reachability test (one sentence naming the actor, surface, and
-   input that produce the consequence in production, with no coincidence of independent conditions) — never a
-   Nice-to-Have, a prose-only finding, or a fixed item. Ask; `suggested` files the group, `all` is identical, `none`
-   files nothing, a numeric list files those numbers (skipping fixed items). Auto mode renders and proceeds as
+   input that produce the consequence in production, with no coincidence of independent conditions) and that the gate
+   did not fix — never a Nice-to-Have, a prose-only finding, or a fixed item. Ask; `suggested` files the group, `all` is
+   identical, `none` files nothing, a numeric list files those numbers (skipping fixed items). Auto mode, or a run with
+   a command the user queued behind it (`~/.claude/CLAUDE.md` § Decisions and anti-patterns), renders and proceeds as
    `suggested`, filing into the team default state when the state-name fallback would need to ask.
 
 **File every chosen item per [standards/linear-filing.md](../../standards/linear-filing.md)** — search before filing,

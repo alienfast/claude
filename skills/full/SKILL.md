@@ -30,6 +30,8 @@ The `auto` token makes every prompt in `/start`, `/quality-review` and `/finish`
 default instead of asking: no plan approval (`/start auto` posts the plan to Linear as the audit record), no
 deferred-items question (`/quality-review auto` files the `suggested` deferred group), and abort rather than override
 at every `/finish` gate. Each skill lists only its own per-prompt defaults; this section is the token's one definition.
+Without the token, a command the user queues behind the work arms a subset of these defaults — never the skipped plan
+approval or a gate's refusal (`~/.claude/CLAUDE.md` § Decisions and anti-patterns).
 `/full auto` is a pure pass-through — the token goes to `/start` and `/finish`, and reaches `/quality-review` through
 `/start` Step 9. The `/auto` loop runs `/full auto`, and that invocation carries the commit/push grant
 (`standards/git.md`).
