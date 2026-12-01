@@ -180,8 +180,9 @@ let the next scan re-read the issue.
   thing on the issue. The ask's first line is `**Answer needed by <date>, or this request will be canceled.**`, which
   the script pass parses, followed by a one-line lead, the proposal's questions, and one closing line telling the
   requester to reply in a comment and then unassign themself (the hold is keyed on the label and the reply, so that
-  takes an answered issue off their list without waiting for the next run). Nothing else goes in it: a business reader answers a short ask and skips a long one, so the engineering
-  evidence stays in the marker and the report in the applied proposal. The applier refuses an ask of more than three
+  takes an answered issue off their list without waiting for the next run). Nothing else goes in it: a business reader
+  answers a short ask and skips a long one, so the engineering evidence stays in the marker and the report in the
+  applied proposal. The applier refuses an ask of more than three
   questions or with one over 160 characters; read the questions before approving the batch, and shorten in the
   proposal file, with the user's approval of the wording, any that is refused or names a file, a class or a field.
   The window is seven days (`--due` overrides); state is unchanged, so an issue asked while in Triage stays in Triage
@@ -263,7 +264,8 @@ one's open question); found in passing; milestones (`Planned: every issue revali
   in the dialog, starts a hold; description length, age and missing labels never do.
 - **No `stalled` label for staleness** — it is `/auto`'s pipeline-failure marker.
 - **No implementation planning** in a certified draft — WHAT, never HOW (`standards/issue-spec.md`).
-- **No persistent claims** — no assignee writes, no In Progress, no branches.
+- **No persistent claims** — no In Progress, no branches, and no assignee write other than the requester a hold assigns
+  and releases.
 - **No bare `issues update -l`, no raw `issues create`, no `issues list` for the pool** — the helpers exist because each
   of those silently loses data.
 - **No unattended apply.** The scan is the only unattended half; it writes nothing to Linear.
