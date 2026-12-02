@@ -23,7 +23,8 @@ The label slot must carry a routing label — `specified`, `needs decision`, `hu
 `dependencies` from those two producers). A call without one is refused before anything is created unless it passes
 the leading `--allow-unrouted`, which only a caller that certifies in a later step of the same run does. A
 caller-passed `Planned` is refused without the leading `--allow-planned` (the human curates Planned; the flag marks a
-deliberate placement). The script header carries the full contract and exit codes.
+deliberate placement), and a caller-passed `Triage` is refused under any flag (nothing ranks it). The script header
+carries the full contract and exit codes.
 
 ## Gotcha 14 — `search issues` matches a CONTIGUOUS PHRASE, not a set of words
 

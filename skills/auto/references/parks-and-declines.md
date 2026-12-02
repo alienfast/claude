@@ -16,6 +16,10 @@ person must supply. `standards/issue-spec.md` defines the labels; this file is h
 A capability park mislabeled `needs decision` wastes the keeper's sweep while the real to-do stays invisible; route by
 the park comment's own words.
 
+Code the issue's criteria name that is absent from the fork source, because its blocker shipped on another branch or
+sits on no pushed ref at all, is the decision shape and never `human`: an agent ships the issue once a person names the
+branch to build from (`pick-edge-cases.md` § A deploy-gated candidate, the third shape).
+
 ### Park mechanics
 
 In the failure marking's ordering slots (comment → label → release → state file):

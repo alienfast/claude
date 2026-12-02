@@ -119,7 +119,11 @@ Read the id back with `cat tmp/linear-filing-<slug>.id`; empty means no issue ex
 same call before anything else runs, is what the exit-status rules below branch on.
 
 - **Search tokens**: § 1's tokens, one `--search` each. `--seen <ID>` acknowledges a hit you already weighed in § 1
-  and filed beside; the parent and any identifier the body names need no flag.
+  and filed beside; the parent and any identifier the body names need no flag. The flag only lifts the create-time
+  refusal and wires no edge: an open hit you judged adjacent but distinct still takes § 1's edge after the create, and
+  a batch sibling only the adjacent-pair edge § 4 gives it. (2026-12-02: four open hits filed earlier and passed as
+  `--seen` sat with no edge though each shared a file or an alert with the new issue: BF-3496's BF-3443 and BF-3471,
+  BF-3467's BF-2453, BF-3391's BF-1417.)
 - **Parent**: the originating issue, or `-` for a top-level issue when the context has none; never invent one. The helper
   creates the issue, links the parent with `relations parent`, and verifies the link, failing hard on an orphan.
   `linear-cli issues create` has no `--parent` flag, and a hand-rolled create-then-link is skipped or silently fails
@@ -162,13 +166,14 @@ The helper prints the id on every path where the issue was created; empty stdout
 - **5** (no id): the create-time re-search found an open issue filed in the last hour that the body, the parent and
   `--seen` leave unnamed; stderr lists each. Nothing was created. Read each per § 1's hit rules: same root cause →
   append your evidence to it and record `(existing — evidence appended)`; the same fix shape at another site → regroup
-  into one issue; adjacent but distinct → re-run the same create adding `--seen <ID>`, then wire its edge in § 4.
+  into one issue; adjacent but distinct → re-run the same create adding `--seen <ID>`, then wire § 1's edge to it.
 - **1 with no id and `create-time search` or `could not read the issues filed` in stderr**: nothing was created. A rate
   limit means wait for the hourly window, never an immediate retry; otherwise re-run the same create.
 - **1 with an id on stdout**: the issue exists but its state or linkage could not be established; stderr says which.
   Record it with stderr's first line and continue.
 - **1 with no id, stderr naming a local precondition** (`body file not found`, the `usage:` line, `priority must be 0-4`,
-  `refusing to file UNROUTED`, `refusing caller-passed state 'Planned'`): a pre-flight refusal. Nothing was created;
+  `refusing to file UNROUTED`, `refusing caller-passed state` for `Planned` without its flag or `Triage` under any): a
+  pre-flight refusal. Nothing was created;
   correct the invocation, re-run the same create, continue. `linear-file-improvement.sh` and `linear-post.sh` carry the
   same pre-flight and the same `body file not found` string.
 - **1 with no id and `failed to create issue`, `issue created but no identifier returned`, or `'<cmd>' not found on

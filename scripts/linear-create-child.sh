@@ -32,7 +32,10 @@
 #   <parent>     Parent issue identifier (e.g., PL-396) to link under, or "-" / ""
 #                for a top-level issue.
 #   <team>       Team key or name (e.g., PL).
-#   <state>      Workflow state name (e.g., Backlog), or "-" / "" for the team default.
+#   <state>      Workflow state name (e.g., Backlog), or "-" / "" to resolve Backlog (else Planned/Todo; the team
+#                default only when none of those resolves). `Triage` is refused pre-create and no flag
+#                admits it: next-candidates.sh never ranks it, so a filing there waits on a person to notice
+#                (BF-3413, filed with state `Triage` on 2026-11-23, sat there nine days).
 #   <title>      Issue title.
 #   <body-file>  Path to a file holding the markdown description.
 #   <label>      Optional issue label(s) to attach after create — a single name or a
@@ -83,7 +86,7 @@
 #   4 = both 2 and 3: parent at cap (`related` edge wired) AND the label attach failed
 #   5 = refused pre-create — nothing exists: --search found an unacknowledged open issue filed inside the
 #       window; stderr lists each hit. Read them per standards/linear-filing.md § 1, then re-run.
-#   1 = usage / caller-passed Planned without --allow-planned, or an unrouted label slot without
+#   1 = usage / caller-passed Triage / caller-passed Planned without --allow-planned, or an unrouted label slot without
 #       --allow-unrouted (both refused pre-create — nothing exists) / missing body file / the --search
 #       re-search or its recent-filings read failed or was rate limited (pre-create — nothing exists) /
 #       create failed / no identifier returned — or created but the state or the parent linkage could
@@ -129,6 +132,10 @@ priority="${7:-}"
 
 # Gate the CALLER-passed state only (the internal fallback below is exempt — see header). Runs
 # before any create, so a refusal leaves nothing behind.
+if [ -n "$state" ] && [ "$state" != "-" ] && printf '%s' "$state" | grep -qxi 'triage'; then
+  echo "ERROR: refusing caller-passed state '$state' — /next and /auto rank only Backlog, Planned and Todo, so an issue filed into Triage is invisible to them until a person moves it (standards/linear-filing.md, State: never Triage). Nothing was created. Pass Backlog, or '-' to resolve it; no flag admits Triage" >&2
+  exit 1
+fi
 if [ "$allow_planned" -eq 0 ] && [ -n "$state" ] && [ "$state" != "-" ] && printf '%s' "$state" | grep -qxi 'planned'; then
   echo "ERROR: refusing caller-passed state 'Planned' without --allow-planned (leading flag) — unattended filings land in Backlog, the human curates Planned (keeper ruling 2026-08-15). Pass --allow-planned only when the placement is deliberate: Critical/High or security-labeled per quality-review's recipe, or a human-in-the-loop interactive filing" >&2
   exit 1
@@ -207,7 +214,7 @@ if [ "${#search_tokens[@]}" -gt 0 ]; then
       {
         echo "REFUSED: $(printf '%s\n' "$blocking" | grep -c .) open issue(s) filed in the last ${recent_min} minutes match --search and are not acknowledged — nothing was created:"
         printf '%s\n' "$blocking"
-        echo "Read each one (standards/linear-filing.md § 1, On a hit): same root cause → append your evidence to it instead of filing; the same fix shape at another site → one issue, so regroup; adjacent but distinct → re-run this create with --seen <ID> and wire its edge in § 4."
+        echo "Read each one (standards/linear-filing.md § 1, On a hit): same root cause → append your evidence to it instead of filing; the same fix shape at another site → one issue, so regroup; adjacent but distinct → re-run this create with --seen <ID>, then wire § 1's edge to it yourself: --seen wires none."
       } >&2
       exit 5
     fi

@@ -16,6 +16,8 @@
 # straight after shows none, the link is re-issued once otherwise, a failing parent read never ends the script with
 # linear-cli's own exit code, and a link neither signal confirms exits 1 naming the repair. And the state read-back: a
 # failing state read warns and carries on to the labels and the parent link instead of ending the script with that code.
+# And the state gate: a caller-passed Planned without --allow-planned, and a caller-passed Triage under any flag, are
+# refused before anything is created.
 # linear-cli is a PATH shim that logs every invocation; HOME is an empty dir so the
 # script's cargo-bin PATH prepend cannot resurrect the real CLI. The re-search runs the real
 # linear-dedup-search.sh beside the script, so it hits the same shim.
@@ -216,6 +218,23 @@ ck_has  "producer label sentry: attached"           "-l|sentry"         "$WORK/c
 rc=$(run labels-plain.json "dependencies")
 ck "producer label dependencies: exit"   "0" "$rc"
 ck_has  "producer label dependencies: attached"     "-l|dependencies"   "$WORK/calls.log"
+
+echo "linear-create-child.sh state gate —"
+
+rc=$(run labels-plain.json "specified" Planned)
+ck "planned, no flag: exit 1"            "1" "$rc"
+ck "planned, no flag: empty stdout"      "" "$(cat "$WORK/out")"
+ck_has  "planned, no flag: stderr names the flag"   "without --allow-planned" "$WORK/err"
+ck_lacks "planned, no flag: nothing created"        "issues|create"     "$WORK/calls.log"
+
+# --allow-planned rides along to prove the one state override does not reach Triage.
+for st in Triage triage; do
+  rc=$(run labels-plain.json "specified" "$st" --allow-planned)
+  ck "caller-passed $st: exit 1"         "1" "$rc"
+  ck "caller-passed $st: empty stdout"   "" "$(cat "$WORK/out")"
+  ck_has  "caller-passed $st: stderr names the refusal" "refusing caller-passed state '$st'" "$WORK/err"
+  ck_lacks "caller-passed $st: nothing created"        "issues|create"     "$WORK/calls.log"
+done
 
 echo "linear-create-child.sh --search create-time re-search —"
 
