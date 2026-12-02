@@ -24,7 +24,8 @@ say.
 
 ## Ledger
 
-`<session root>/tmp/spawn-policy-<sessionId>.jsonl`, one row per spawn a rule fired on:
+`<checkout>/tmp/spawn-policy-<sessionId>.jsonl`, where the checkout is the one that owns the session root (a linked
+worktree resolves to its main checkout), one row per spawn a rule fired on:
 
 ```json
 {"ts":"...","session":"...","type":"developer","description":"fix batch 2","modelIn":null,"modelOut":"sonnet","backgroundIn":true,"backgroundOut":false,"rules":["model:developer->sonnet","sync:developer"],"enforced":true,"parentAgentId":null,"resolvedModel":"claude-sonnet-5-5"}

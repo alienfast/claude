@@ -5,7 +5,8 @@ Reusable agents, skills, standards, rules, hooks, and mods for
 opinionated, productivity-focused setup — from a single edit up to a full Linear-driven, issue-to-merge workflow.
 
 > **Not an engineer?** [Linear for stakeholders](linear-for-stakeholders.md) explains how the agents read your Linear
-> board and how to influence what they work on next — labels, priority, cycles, and how to unblock a parked issue.
+> board and how to influence what they work on next — stage, priority, labels, how to unblock a parked issue, and what
+> to do when triage asks you a question.
 >
 > **Want to set up your own project?** [Project setup](project-setup.md) takes a fresh Mac from nothing to a working
 > setup — your GitHub repository, your Linear board, and this toolkit — in seven steps, most of which Claude does for
@@ -52,9 +53,9 @@ machinery driven one step at a time, for when a single issue needs your judgment
 
 | Step | Command | Notes |
 | ---- | ------- | ----- |
-| Linear setup | Optionally set `$LINEAR_TEAM` (single key or comma list, e.g. `PL,BF`) to pin the team scope | Unset = `/next` and `/spec` search every team in the workspace |
+| Linear setup | `/linear-setup check`, then `/linear-setup apply` | Brings the team's statuses, labels and saved views to the house model; idempotent, never deletes. Optionally set `$LINEAR_TEAM` (single key or comma list, e.g. `PL,BF`) to pin the team scope; unset, `/next` and `/spec` search every team in the workspace |
 | Create issues | `/prd @doc/plan-foo.md` | Review stages and accuracy before approving; approval creates the issues in Linear |
-| Triage | `/triage scan`, then `/triage apply` | Revalidates the pool against the code as it stands now — cancels what no longer applies, closes what shipped, marks duplicates, narrows partial ships, certifies by research where the evidence clears the bar. `scan` runs unattended and read-only; `apply` is the interactive session that writes |
+| Triage | `/triage scan`, then `/triage apply` | Revalidates the pool against the code as it stands now — cancels what no longer applies, closes what shipped, marks duplicates, narrows partial ships, certifies by research where the evidence clears the bar, and puts a request only its filer can clarify on a dated hold (`needs requester`) that is canceled if the ask goes unanswered. `scan` runs unattended and read-only; `apply` is the interactive session that writes |
 | Prioritize | Move stage 1 to "Planned", stage 2 to "Backlog" | |
 | Certify | `/spec` | Interviews you, rewrites the issue in the canonical spec shape, and adds the `specified` label — the certification gate [`/auto`](#autonomous-auto) requires. Interactive only; no args surfaces the top uncertified issues, including the Triage inbox |
 
@@ -159,6 +160,8 @@ Reach for these as needed — between loop steps or on their own:
 | `/next` | Starting a day or week — suggests the best next issue to pick up |
 | `/sentry` | Working a project's Sentry queue — ranks unresolved production issues, then files, archives, resolves, or merges each one, and keeps the `sentry`-labeled Linear issues placed to match |
 | `/update` | Start of day, and first thing to try when a tool is missing or a skill behaves like an older version — pulls the latest project code and `~/.claude`, then re-runs the setup script |
+| `/reflect` | After a session with friction — turns its lessons into verified improvements to the shared rules and skills |
+| `/keeper` | Draining what `/reflect` queued — this repo's keeper adjudicates and ships it; on any other machine it turns your own filings into a proposal PR |
 
 ## Autonomous (`/auto`)
 
@@ -198,10 +201,15 @@ and **ends itself** — no runaway loop:
   (e.g. a dirty tree left by an issue that already failed to finish — dirt it can't attribute does not halt it). Each
   failing issue gets a Linear comment explaining why before the loop stops.
 
+It can also **wait** without ending. Every Planned issue is worked before any Backlog issue, so while Planned still
+holds work the session cannot take (parked, uncertified, or blocked behind a sibling's in-flight issue) a pick returns
+`PLANNED-HOLD` and the loop re-checks every 10 to 30 minutes instead of dipping into Backlog. Clear what holds the
+column, launch with `backlog` to let picks fall through, or end the run with `/fleet-stop`.
+
 The [loop-boundary mod](mods/loop-boundary/README.md) compacts the main conversation at every `/loop /auto` iteration
 boundary, so each iteration starts near the session's floor; growth inside an iteration is left to the harness's own
 summarization, and the loop itself never invokes `/compact` or `/clear`. The run's actual memory lives in
-`tmp/auto-state-<runKey>.json` (shipped / skipped / failed lists + the failure counter, keyed by the session's own id)
+`tmp/auto-state-<runKey>.json` (shipped / canceled / skipped / failed lists + the failure counter, keyed by the session's own id)
 and Linear, not the conversation — so the run survives compaction, and the terminal halt stays sticky even under a
 fixed-interval `/loop 15m /auto`. A human starts a fresh run by deleting that file — or simply by starting a new
 session, whose fresh id names a fresh file.
@@ -237,9 +245,10 @@ the recurrence, while the in-flight issue still completes normally; parking work
               AUTO-HALTED    (2 consecutive fails / env) ─┴─►  loop stops, awaits a human
 ```
 
-`/auto` accepts two optional tokens: `pr` opens a PR per issue instead of merging (use only when the queued issues are
-independent, since the source branch won't advance until PRs land), and a team scope (`BF`, or a comma list `PL,BF`)
-restricts the run to those teams' certified backlogs.
+`/auto` accepts four optional tokens: `pr` opens a PR per issue instead of merging (use only when the queued issues are
+independent, since the source branch won't advance until PRs land); a team scope (`BF`, or a comma list `PL,BF`)
+restricts the run to those teams' certified backlogs; `epic:<ID>` confines the picks to one epic's graph; and `backlog`
+lets a pick fall through to Backlog once nothing in Planned is pickable.
 
 ## What's Included
 
@@ -258,9 +267,9 @@ Each file pins its own model and effort.
 - [research-lead](agents/research.md) — multi-perspective research and synthesis
 - [technical-writer](agents/technical-writer.md) — concise documentation for completed features
 
-The [spawn-policy mod](mods/spawn-policy/README.md) rewrites `developer` spawns to Sonnet and forces synchronous
-dispatch of `quality-reviewer`, `quality-verifier` and `developer` once `/auto` has run in the session or the spawn's
-permission mode is `auto`.
+The [spawn-policy mod](mods/spawn-policy/README.md) applies a model tier per role (`developer` and `quality-verifier`
+on Sonnet, `quality-reviewer` on Opus) and forces synchronous dispatch of all three, once `/auto` has run in the session
+or the spawn's permission mode is `auto`.
 
 ### Skills
 
@@ -274,8 +283,8 @@ per-standard summaries.
 
 ### Rules
 
-Path-scoped conventions in `rules/`, injected when Claude works on a file matching a rule's `paths:` frontmatter.
-[CLAUDE.md](CLAUDE.md) § Path-Specific Rules lists them.
+Path-scoped conventions in [`rules/`](rules/), one file per topic, injected when Claude works on a file matching the
+rule's `paths:` frontmatter. `comments.md` applies to every file.
 
 ### Hooks
 
@@ -384,8 +393,9 @@ This installs:
 - Vercel agent-browser and skill-creator
 - Vercel React best practices and composition patterns
 - `npm-check-updates` (`ncu`) as a pnpm global — required by the dependency-updater skill
-- [Linear CLI](https://github.com/Finesssee/linear-cli) via cargo (the Linear skills already ship with this repo),
+- [Linear CLI](https://github.com/nesszer/linear-cli) via cargo (the Linear skills already ship with this repo),
   authenticating it if needed
+- The [Sentry CLI](https://cli.sentry.dev) (`sentry`), which the `/sentry` skill drives
 - launchd background daemons on macOS — the merge-queue drainer, the worktree and `tmp/` reapers, and the stall watch
 - Runs markdown linting
 

@@ -1,8 +1,8 @@
 # Standards Index
 
-Universal standards, read on demand when their domain comes up. [CLAUDE.md](../CLAUDE.md) carries the summaries;
-file-type conventions live in [`~/.claude/rules/`](../rules/) and are injected by `paths:` glob when you edit a matching
-file.
+Universal standards, read on demand when their domain comes up; each line below is the standard's summary.
+[CLAUDE.md](../CLAUDE.md) names which standard owns which behavior. File-type conventions live in
+[`~/.claude/rules/`](../rules/) and are injected by `paths:` glob when you edit a matching file.
 
 - [Git](git.md) - commit messages and PR descriptions, working-tree protection, multi-session rules, commit and push
   authorization

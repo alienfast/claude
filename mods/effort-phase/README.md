@@ -24,7 +24,8 @@ cache-safe on Opus 5.5 with Claude Code 2.1.295, which is why the cap ships at 0
 
 ## Ledger
 
-`<session root>/tmp/effort-ledger-<sessionId>.jsonl`, one row per main-loop request:
+`<checkout>/tmp/effort-ledger-<sessionId>.jsonl`, where the checkout is the one that owns the session root (a linked
+worktree resolves to its main checkout), one row per main-loop request:
 
 ```json
 {"ts":"...","session":"...","event":"step","turnId":"...","index":3,"lane":"mechanical","effortIn":"xhigh","effortOut":"high","model":"claude-opus-5-5[1m]","answeredBy":"claude-opus-5-5","usage":{"input_tokens":2,"output_tokens":74,"cache_read_input_tokens":59638,"cache_creation_input_tokens":3644,"model":"claude-opus-5-5"},"tools":["Bash"],"commands":["git push origin main"]}
