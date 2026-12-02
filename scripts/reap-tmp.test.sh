@@ -143,6 +143,7 @@ whatever||scratch default-file
 qr-fix-base-bf-123-2|d|scratch-dir scratch-dir
 qr-probe-rails|d|scratch-dir scratch-dir
 jscpd-report|d|scratch-dir scratch-dir
+spec-prep|d|scratch-dir scratch-dir
 screenshots|d|scratch-dir scratch-dir
 triage-markers|d|scratch-dir scratch-dir
 triage-apply-bodies|d|scratch-dir scratch-dir

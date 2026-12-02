@@ -163,7 +163,7 @@ classify() {
   esac
   if [ "$kind" = d ]; then
     case "$rel" in
-      qr-fix-base-*|qr-probe-*|screenshots|triage-markers|triage-apply-bodies|triage-requester-digest|pool-pages-*|epic-merge|proposal-*|pr-claude|jscpd-report)
+      qr-fix-base-*|qr-probe-*|screenshots|triage-markers|triage-apply-bodies|triage-requester-digest|pool-pages-*|epic-merge|proposal-*|pr-claude|jscpd-report|spec-prep)
                                        echo "scratch-dir scratch-dir"; return ;;
       *)                               echo "unknown unknown-dir"; return ;;
     esac

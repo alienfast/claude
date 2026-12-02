@@ -1,7 +1,7 @@
 ---
 name: spec
-description: Groom a Linear issue into a certified spec — research, interview the user, rewrite the description in the canonical shape, attach `specified` (the /auto pickup gate). No args surfaces the uncertified roster to pick from; a "Decide X" issue takes the decision-grade path. Interactive-only. Use when the user says 'spec', 'spec next', 'groom this issue', 'certify PL-XX', 'debate this decision issue', or invokes /spec.
-argument-hint: "[ISSUE-ID]"
+description: Groom a Linear issue into a certified spec — research, interview the user, rewrite the description in the canonical shape, attach `specified` (the /auto pickup gate). No args surfaces the uncertified roster to pick from; `prep` researches and drafts a batch unattended and `sit` walks the user through confirming it; a "Decide X" issue takes the decision-grade path. Use when the user says 'spec', 'spec next', 'spec prep', 'spec sit', 'groom this issue', 'certify PL-XX', 'debate this decision issue', or invokes /spec.
+argument-hint: "[ISSUE-ID | prep [N | ID...] | sit]"
 ---
 
 # Spec (Certify an Issue)
@@ -19,7 +19,8 @@ duplicates that step and constrains it with stale assumptions.
 `/spec` interviews a human and requires signoff (Step 5); there is no autonomous mode. Invoked with an `auto` token, or
 from an unattended context with no user to interview, stop immediately: `ERROR: /spec is interactive-only — it needs a
 human for the interview and signoff. Run it directly.` `/auto` never dispatches `/spec`; its NO-CANDIDATES message only
-*suggests* a human run it.
+*suggests* a human run it. The one exception is `prep`, which may run unattended because it writes packets to `tmp/`
+and nothing to Linear: no claim, no label, no comment.
 
 ## When to Use
 
@@ -31,13 +32,40 @@ human for the interview and signoff. Run it directly.` `/auto` never dispatches 
 ## Arguments
 
 ```text
-/spec [ISSUE-ID]
+/spec [ISSUE-ID | prep [N | ID...] | sit]
 ```
 
 - *(none)* → **pick mode** (Step 1): present the top uncertified issues; the user chooses.
 - `ISSUE-ID` → groom that issue directly (start at Step 2).
+- `prep [N | ID...]` → **prepare** packets for the top N uncertified issues (default 15) or the named ones, unattended.
+- `sit` → **the sitting**: walk the user through the prepared packets and write what they confirm.
 
 Error on any other token (including `auto` — see above).
+
+## Batch: prepare, then sit
+
+For more than two or three issues, research ahead and confirm in one sitting. Measured over 15 issues against 70
+interview-style groomings: about 5 attended minutes an issue instead of about 18, because the user never waits on
+research and the recommended option is already applied to a draft they can read.
+
+**`prep`** — no Linear writes, no claims:
+
+1. Take the roster in Step 1's order (or the named ids), and group issues that share an area into families of two or
+   three; a shared decision is then researched and asked once.
+2. Dispatch one `general-purpose` agent per family in the background. Its prompt names
+   [references/packet-brief.md](references/packet-brief.md) as the brief to follow, its issue ids, its packet paths
+   (`tmp/spec-prep/<ID>.md`), its scratch directory (`tmp/spec-prep/work-<family>/`), any earlier research on disk
+   (a `/triage` proposal) and whatever this session has already established. Budget roughly 10 agent-minutes and
+   200k tokens an issue.
+3. When they return, run `scripts/spec-packet.py check tmp/spec-prep/*.md`, re-read each issue's comments for anything
+   newer than the packet, and report the index: per issue its disposition and its count of decisions. Then stop.
+
+Prepare close to the sitting. Research goes stale: prepared 47 days ahead, 3 packets of 15 held as written.
+
+**`sit`** — read [references/sitting.md](references/sitting.md) and follow it. It replaces Steps 3 to 5 for a prepared
+issue (the packet is the research, its decisions are the interview, the answers are the signoff) and runs Step 6
+through `scripts/spec-apply.sh`. Expect about one issue in three to be sent back for a packet on its cause; that runs
+in the background while the sitting goes on.
 
 ## Workflow
 
@@ -103,7 +131,10 @@ and stop.
 **Issue brief first — the user answers from your summary, never from a Linear tab.** Immediately before the first
 AskUserQuestion — directly above the dialog, not behind research narration — emit a compact brief: `<ID> — <title>`;
 state / priority / estimate / labels; a 2–4 sentence digest of the description as filed; anything load-bearing from the
-comments; the research findings that reframe the request.
+comments; the research findings that reframe the request; and **whether the issue is the cause or one symptom of
+something larger**, with the siblings named and the reason the mechanism it touches exists (quote the comment, commit
+or issue; say so when none is recorded). "Why is this allowed at all?" is the question a person asks first, and a
+spec aimed at the symptom is confirmed as readily as one aimed at the cause.
 
 Then elicit what the quality bar needs: problem + who's affected, desired outcome, success criteria, scope boundaries
 (at least one explicit exclusion — deliverable exclusions; a mechanism-exclusion only to record containment the human
@@ -186,6 +217,11 @@ Cheapest way to stay on the first branch: fold anything drafting surfaces into a
 options rather than carrying it silently into the draft.
 
 ### Step 6: Apply to Linear (order matters)
+
+`scripts/spec-apply.sh` performs items 1, 3, 4, 5, 6 (the edges you pass it), 7 and 8 and stops at the first that does
+not hold; its first stdout line is the verdict (`CERTIFIED`, `APPLIED`, `STOPPED <step>`). It wires the edges ahead of
+the label, so a blocked issue is never pickable. Sub-issues, the tier and the hold stay yours. The items below are what
+it does and why.
 
 1. **Description** — if the interview ran long, re-fetch the raw description first with
    `linear-cli issues get <ID> -o json -q --no-cache` (a stale cached copy would silently "confirm" a concurrent human
