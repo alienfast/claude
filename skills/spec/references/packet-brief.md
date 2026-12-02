@@ -67,7 +67,10 @@ anything either: every judgment call that session will face is answered in the d
 8. **Duplicates and collisions.** Search two or three of the change's most distinctive single tokens. For each open hit
    touching the same code, read its relations and recommend an edge by `issue-spec.md` § Certification includes
    collision edges.
-9. **Write the packet.**
+9. **Re-read Linear, then write the packet.** Fetch the live state of every issue you name immediately before writing:
+   the sitting goes on while you work, so an issue that was "not filed" at dispatch may exist, and a chain you join may
+   have been posted. When a placeholder issue now stands for your work, the draft replaces its description and quotes
+   its filed text under `## Original request`; say so on the `Filed:` line.
 
 Your issues share an area: research it once. When one decision answers more than one issue, write it in full in the
 first packet and in the others write `Same decision as <ID> D<n>` with the consequence for that issue.
@@ -94,8 +97,12 @@ around it, and say what the cleaner option costs. An option whose only merit is 
 as that. A recorded exception with no issue that retires it is debt, and the packet calls it debt.
 
 Never write `(decided: ...)`: that marker records a person's call and is added when they confirm. Leave a
-`Decided by:` line blank where the draft needs one. Never write a mechanism exclusion on your own judgment, and never
-write that something "deliberately departs" from a convention.
+`Decided by:` line blank where the draft needs one, and list at the top of `## Decisions` which requirement lines will
+take a marker when posted. Never write a mechanism exclusion on your own judgment, and never write that something
+"deliberately departs" from a convention.
+
+**When the decision is wording for several sites,** one decision may carry a table in place of options: the site, the
+recommended words, and one alternative. The header and the question still stand alone.
 
 **Use the project's own words.** Name product concepts the way the project's `CLAUDE.md`, the issue and the interface
 do. A synonym the person does not use ("workspace" for a tenant) costs them a question.
@@ -180,6 +187,21 @@ command that regenerates each.>
 - Earlier research: <held | partly held | stale | none> — <one line per claim that moved or was wrong>
 - Not verified: <what you could not measure, and what would measure it>
 ```
+
+### What the tooling reads
+
+`scripts/spec-packet.py` checks and lifts a packet, so these are not style:
+
+- The draft is everything between `## Draft` and `## Metadata`, and `## Original request` is its last section. A
+  `post:new-issue` block needs none.
+- The draft never contains `(decided:`, a `tmp/` path or the words "deliberately departs", and no checkbox reads "None".
+- Every marker has its partner: `<!-- post:comment:BF-1:start -->` closes with `<!-- post:comment:BF-1:end -->`.
+- **One packet, several issues.** When the dispatch asks for a short chain in one packet, the draft is the issue that
+  already exists, or else the one that lands first. Every other issue is a `post:new-issue` block with its title,
+  priority, estimate, labels, state and edges on the lines above it. A "Draft changes" entry that touches a block names
+  the block and quotes the line.
+- A census that supports the root-cause section, without being the issue's own site enumeration, also goes under
+  `## Census`.
 
 ## Report back
 
