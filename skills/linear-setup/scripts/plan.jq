@@ -3,9 +3,10 @@
 #
 # Inputs:  --slurpfile model <model.json>   --arg team_id <uuid>   --arg team_name <name>
 # Output:  array of {kind, op, name, ...}
-#   op: ok | create | update | conflict | extra
+#   op: ok | create | update | delete | conflict | extra
 #   create/update carry `input` (the GraphQL input object, placeholders already substituted);
-#   update also carries `id`; conflict/extra carry `detail` and are never executed.
+#   update and delete also carry `id`; delete is emitted only for a shared view the model lists under `retired.views`;
+#   conflict/extra carry `detail` and are never executed.
 #   view actions also carry `prefs` (the shared display preferences to write) and, on update, `drift` + `prefsId`.
 
 def lc: ascii_downcase;
@@ -106,7 +107,13 @@ def view_drift($cur; $v):
   ] ) as $views |
 ( [ $t.views[] | . as $cur
     | select(any($m.views[] | sub_json; .name == $cur.name) | not)
-    | {kind: "view", op: "extra", name: $cur.name, detail: "not in the model (left as is)"} ] ) as $extra_views |
+    | if any(($m.retired.views // [])[] | sub_ph; . == $cur.name) | not then
+        {kind: "view", op: "extra", name: $cur.name, detail: "not in the model (left as is)"}
+      elif ($cur.shared // false) then
+        {kind: "view", op: "delete", id: $cur.id, name: $cur.name, detail: "retired: the model's source team no longer has it (owner \($cur.owner.name // "?"))"}
+      else
+        {kind: "view", op: "extra", name: $cur.name, detail: "retired from the model, but a personal view of \($cur.owner.name // "?") — left as is"}
+      end ] ) as $extra_views |
 
 # ---- favorites: per authenticated user. A model view the exporting user had favorited is favorited here too, resolved
 # by name at execution time (the view may be created in the same run). A favorite on ANY same-named view counts — with a

@@ -1,6 +1,6 @@
 ---
 name: linear-setup
-description: Bring a Linear team's statuses, labels and saved views to the house model (assets/model.json) — `check` for gaps, `apply` the missing pieces idempotently (never deletes), `rename` Linear's `Todo` to `Planned`, wire `LINEAR_TEAM`/`LINEAR_CLI_PROFILE`, `export` when the model team changes. Use when the user says 'linear setup', 'set up Linear for this team', 'check the Linear config', 'bootstrap a Linear team', or invokes /linear-setup.
+description: Bring a Linear team's statuses, labels and saved views to the house model (assets/model.json) — `check` for gaps, `apply` the missing pieces idempotently (deleting only views the model team dropped), `rename` Linear's `Todo` to `Planned`, wire `LINEAR_TEAM`/`LINEAR_CLI_PROFILE`, `export` when the model team changes. Use when the user says 'linear setup', 'set up Linear for this team', 'check the Linear config', 'bootstrap a Linear team', or invokes /linear-setup.
 ---
 
 # Linear Setup
@@ -19,7 +19,7 @@ target at check/apply time — so BF's `Product: Simple` becomes `Ops: Simple` o
 | --- | --- | --- |
 | Statuses | every workflow state (name, type, color, position, description), the team's triage toggle, its default issue state | extra states the target has (never deleted — `rename` or archive by hand); a state whose **type** differs (immutable — archive and re-run) |
 | Labels | every workspace-level issue label (name, color, description, groups + parents); `required: true` marks the load-bearing ones | team-scoped labels (BF has none; a same-named one on the target is reported as a conflict) |
-| Views | every **shared** Issue view about the team — owned by it, or workspace-level with a filter naming it — whose filter references only the team and label names; each with its shared display preferences (layout, grouping, ordering, shown fields) and whether the exporting user has it favorited. Applied as **workspace-level** shared views (a team-scoped match is moved there) and favorited for the authenticated user | views filtering on assignees, projects, or other teams (workspace-specific ids — skipped at export); personal/unshared views; workspace views whose filter does not name the team; Project views; per-user display preferences; id-bearing preference keys (hidden columns, column order, label-group grouping); favorite ordering |
+| Views | every **shared** Issue view about the team — owned by it, or workspace-level with a filter naming it — whose filter references only the team and label names; each with its shared display preferences (layout, grouping, ordering, shown fields) and whether the exporting user has it favorited. Applied as **workspace-level** shared views (a team-scoped match is moved there) and favorited for the authenticated user. A view BF drops is **retired** (`retired.views`) and deleted from every target | views filtering on assignees, projects, or other teams (workspace-specific ids — skipped at export); a target's own views the model never carried (reported `extra`, never deleted); personal/unshared views; workspace views whose filter does not name the team; Project views; per-user display preferences; id-bearing preference keys (hidden columns, column order, label-group grouping); favorite ordering |
 | Team | `triageEnabled`, `defaultIssueState` | cycles, estimates, templates, members, auto-archive |
 
 All logic lives in [scripts/linear-setup.sh](scripts/linear-setup.sh) (the diff itself in [scripts/plan.jq](scripts/plan.jq)); this
@@ -32,7 +32,7 @@ skill dispatches to it and narrates. Every mutation is raw GraphQL through `line
 `/linear-setup [check | apply | rename FROM TO | export] [TEAM] [--profile P]`
 
 - **(none)** or `check` — read-only diff of the team against the model. Default.
-- `apply` — create/update the gaps, then re-check. Converges: a second run plans zero mutations.
+- `apply` — create/update the gaps, delete retired views, then re-check. Converges: a second run plans zero mutations.
 - `rename FROM TO` — rename one workflow state. Made for Linear's default `Todo` → `Planned`.
 - `export` — refresh the model from a live team. Only meaningful against the model team (see *Refreshing the model*).
 
@@ -70,16 +70,21 @@ selection (`LINEAR_CLI_PROFILE`, then the config's `current`).
      beside `Todo`, and then `Todo` has to be archived by hand in Linear with any issues moved.
    - `conflict` rows — a state whose type differs, a team-scoped label with a model name — are fixed in the Linear UI;
      the detail column says how. Apply proceeds around them and exits 1 until they are gone.
-   - `extra` rows are informational: nothing is ever deleted. Duplicate-named views are flagged as extras with their owner.
+   - `VIEW delete` rows are shared views the model has retired: BF no longer has them, so apply deletes them for
+     everyone in the workspace, favorites included.
+   - `extra` rows are informational and never deleted: a state, a label or a view the model never carried, a personal
+     view under a retired name, and duplicate-named views (flagged with their owner).
 
-4. **Confirm the header's workspace/team with the user, then apply** (`--dry-run` shows the plan and runs nothing).
-   Applying BF's model to the wrong workspace is reversible but noisy — labels and views appear for everyone there.
+4. **Confirm the header's workspace/team with the user, naming any `VIEW delete` rows, then apply** (`--dry-run` shows
+   the plan and runs nothing). Applying BF's model to the wrong workspace is noisy — labels and views appear for
+   everyone there — and its deletes are not undone by re-running.
 
    ```bash
    ~/.claude/skills/linear-setup/scripts/linear-setup.sh apply --team <KEY> --profile <P>
    ```
 
-   It re-snapshots between phases (triage → states → default state → label groups → labels + views → favorites), prints each
+   It re-snapshots between phases (triage → states → default state → label groups → labels + views, retired views
+   deleted last → favorites), prints each
    mutation, clears linear-cli's statuses cache (linear skill gotcha #23: a state minted seconds ago is otherwise
    invisible to `mark-ready-for-release.sh` and friends), and ends with the post-apply table. Exit 0 = converged.
 
@@ -111,6 +116,13 @@ the source team's name in view names and descriptions (skipped for names under t
 is an ordinary word will see that word templated wherever it appears in a view description. Commit the refreshed model
 through the keeper flow like any other `~/.claude` change; other machines pick it up on `/update`.
 
+Retirement: export reads the previous model (`--model`, the asset by default, so an `--out` export to a scratch path
+computes the same list) and, when it came from the same source team, writes `retired.views`: every view name that model
+carried or had already retired that BF no longer has as a shared view at all. A view still on BF but skipped as
+unportable is not retired, and a view BF brings back leaves the list. The list is what lets apply tell a view BF dropped
+from one a target team made for itself, so it must only ever come from export; a hand-edited model has no history to
+retire from, and the export after it retires whatever the hand edit added that BF lacks.
+
 ## Gotchas
 
 - **Order matters once: rename before apply.** Everything else converges in any order.
@@ -124,11 +136,12 @@ through the keeper flow like any other `~/.claude` change; other machines pick i
   keys the model names, so a key Linear adds on its own is not drift.
 - **Favorites are per user.** Apply favorites for whoever the profile's API key belongs to — the header names them.
   Nothing un-favorites, and sidebar order is not managed.
-- **View match is by exact substituted name.** Renaming a view in Linear makes the model re-create it under the model
-  name and flag the renamed one as `extra`; rename it back or delete the extra.
+- **View match is by exact substituted name.** Renaming a view on a target makes the model re-create it under the model
+  name and flag the renamed one as `extra`; rename it back or delete the extra. Renaming a view on BF retires the old
+  name at the next export, so apply deletes the old-named view on every target and creates the new one.
 - **`filterData` is stored verbatim** (byte-identical round-trip, measured), so a `filterData` drift row is a real
   difference, not API normalization.
-- **This is provisioning, not migration.** It never moves issues, deletes anything, or touches members, cycles, or
-  templates. A team that already has issues in `Todo` needs the `rename`, not a new `Planned`.
+- **This is provisioning, not migration.** It never moves issues, deletes a state or a label, or touches members,
+  cycles, or templates; its one deletion is a retired view. A team that already has issues in `Todo` needs the `rename`, not a new `Planned`.
 - **Tests**: `scripts/linear-setup.test.sh` runs the script against a stateful `linear-cli` shim and is wired into
   `~/.claude`'s `pnpm test`; run it after editing the script or `plan.jq`.

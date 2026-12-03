@@ -53,7 +53,7 @@ machinery driven one step at a time, for when a single issue needs your judgment
 
 | Step | Command | Notes |
 | ---- | ------- | ----- |
-| Linear setup | `/linear-setup check`, then `/linear-setup apply` | Brings the team's statuses, labels and saved views to the house model; idempotent, never deletes. Optionally set `$LINEAR_TEAM` (single key or comma list, e.g. `PL,BF`) to pin the team scope; unset, `/next` and `/spec` search every team in the workspace |
+| Linear setup | `/linear-setup check`, then `/linear-setup apply` | Brings the team's statuses, labels and saved views to the house model; idempotent, and deletes only the views the model team has dropped. Optionally set `$LINEAR_TEAM` (single key or comma list, e.g. `PL,BF`) to pin the team scope; unset, `/next` and `/spec` search every team in the workspace |
 | Create issues | `/prd @doc/plan-foo.md` | Review stages and accuracy before approving; approval creates the issues in Linear |
 | Triage | `/triage scan`, then `/triage apply` | Revalidates the pool against the code as it stands now — cancels what no longer applies, closes what shipped, marks duplicates, narrows partial ships, certifies by research where the evidence clears the bar, and puts a request only its filer can clarify on a dated hold (`needs requester`) that is canceled if the ask goes unanswered. `scan` runs unattended and read-only; `apply` is the interactive session that writes |
 | Prioritize | Move stage 1 to "Planned", stage 2 to "Backlog" | |

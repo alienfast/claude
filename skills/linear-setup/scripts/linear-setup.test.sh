@@ -5,7 +5,8 @@
 # stale target — not merely to emit mutations. Covers: export placeholders and skip rules (including the workspace-level
 # base view and the non-team workspace view it must ignore), display preferences and favorite flags, the check plan and
 # its exit code, dry-run emitting nothing, apply's phase order (triage → states → default state → labels → views →
-# favorites) with ${TEAM_ID}/${TEAM_NAME} substituted, a team-scoped view moved to the workspace level, conflicts
+# favorites) with ${TEAM_ID}/${TEAM_NAME} substituted, a team-scoped view moved to the workspace level, view retirement
+# (export carrying it forward from the same source's previous model, apply deleting only a shared retired view), conflicts
 # surviving apply until fixed in the fixture, rename, the disabled-account hint, and the unknown-team abort. HOME is an
 # empty dir so the script's cargo-bin PATH prepend cannot resurrect the real CLI.
 set -uo pipefail
@@ -99,7 +100,13 @@ JSON
 cat > "$LINEAR_SHIM_FIX/tgt/views.json" <<JSON
 {"data":{"customViews":{"nodes":[
  {"id":"t-v-simple","name":"Ops: Simple","description":"Issues from the Ops team tagged simple","icon":"Label","color":"#bec2c8","shared":true,"modelName":"Issue","createdAt":"2026-01-05T00:00:00Z","team":{"id":"$TGT_TID"},"owner":{"name":"k"},
-  "filterData":{"and":[{"team":{"id":{"in":["$TGT_TID"]}}},{"labels":{"name":{"eq":"simple"}}}]},"organizationViewPreferences":null}
+  "filterData":{"and":[{"team":{"id":{"in":["$TGT_TID"]}}},{"labels":{"name":{"eq":"simple"}}}]},"organizationViewPreferences":null},
+ {"id":"t-v-old-shared","name":"Ops: Old Board","description":null,"icon":null,"color":null,"shared":true,"modelName":"Issue","createdAt":"2026-01-05T00:00:00Z","team":null,"owner":{"name":"k"},
+  "filterData":{"and":[{"team":{"id":{"in":["$TGT_TID"]}}}]},"organizationViewPreferences":null},
+ {"id":"t-v-old-personal","name":"Ops: Old Board","description":null,"icon":null,"color":null,"shared":false,"modelName":"Issue","createdAt":"2026-01-05T00:00:00Z","team":{"id":"$TGT_TID"},"owner":{"name":"p"},
+  "filterData":{"and":[{"team":{"id":{"in":["$TGT_TID"]}}}]},"organizationViewPreferences":null},
+ {"id":"t-v-custom","name":"Ops: Custom","description":null,"icon":null,"color":null,"shared":true,"modelName":"Issue","createdAt":"2026-01-05T00:00:00Z","team":{"id":"$TGT_TID"},"owner":{"name":"c"},
+  "filterData":{"and":[{"team":{"id":{"in":["$TGT_TID"]}}}]},"organizationViewPreferences":null}
 ]}}}
 JSON
 echo '{"data":{"favorites":{"nodes":[]}}}' > "$LINEAR_SHIM_FIX/tgt/favorites.json"
@@ -126,8 +133,18 @@ cat > "$MODEL" <<'JSON'
    "filterData":{"and":[{"team":{"id":{"in":["${TEAM_ID}"]}}}]},"preferences":{"layout":"board"},"favorite":true},
   {"name":"${TEAM_NAME}: Simple","description":"Issues from the ${TEAM_NAME} team tagged simple","icon":"Label","color":"#bec2c8",
    "filterData":{"and":[{"team":{"id":{"in":["${TEAM_ID}"]}}},{"labels":{"name":{"eq":"simple"}}}]},"preferences":{"layout":"board","showTriageIssues":true},"favorite":true}],
- "skipped":{"views":[]}}
+ "skipped":{"views":[]},
+ "retired":{"views":["${TEAM_NAME}: Old Board"]}}
 JSON
+# Previous models for export: one of the same source (BF) whose views partly left it, and one of another source.
+PREV="$WORK/prev.json"
+cat > "$PREV" <<'JSON'
+{"source":{"organization":"basefund","team":"BF","teamName":"Product","exportedAt":"2025-12-01T00:00:00Z"},
+ "views":[{"name":"${TEAM_NAME}"},{"name":"${TEAM_NAME}: Simple"},{"name":"${TEAM_NAME}: Gone"},{"name":"Assigned to X"}],
+ "retired":{"views":["${TEAM_NAME}: Older","${TEAM_NAME}: Needs Decision"]}}
+JSON
+PREV_OTHER="$WORK/prev-other.json"
+jq '.source = {organization: "acme", team: "TT", teamName: "Ops", exportedAt: "2025-12-01T00:00:00Z"}' "$PREV" > "$PREV_OTHER"
 
 # ---- the stateful linear-cli shim ----
 cat > "$WORK/bin/linear-cli" <<'SHIM'
@@ -163,7 +180,7 @@ if [ "$mode" = query ]; then
   esac
   exit 0
 fi
-field=$(grep -oE 'workflowStateCreate|workflowStateUpdate|issueLabelCreate|issueLabelUpdate|customViewCreate|customViewUpdate|viewPreferencesCreate|viewPreferencesUpdate|favoriteCreate|teamUpdate' <<<"$doc" | head -1)
+field=$(grep -oE 'workflowStateCreate|workflowStateUpdate|issueLabelCreate|issueLabelUpdate|customViewCreate|customViewUpdate|customViewDelete|viewPreferencesCreate|viewPreferencesUpdate|favoriteCreate|teamUpdate' <<<"$doc" | head -1)
 printf '%s\t%s\t%s\n' "$field" "$id" "$input" >> "$LINEAR_SHIM_LOG"
 edit() { local f="$1"; shift; jq "$@" "$f" > "$f.tmp" && mv "$f.tmp" "$f"; }
 case "$field" in
@@ -180,6 +197,7 @@ case "$field" in
   issueLabelUpdate)    edit "$D/labels.json" --argjson i "$input" --arg id "$id" '.data.issueLabels.nodes |= map(if .id == $id then . + ($i | del(.parentId)) else . end)' ;;
   customViewCreate)    edit "$D/views.json" --argjson i "$input" '.data.customViews.nodes += [($i | del(.teamId)) + {id: ("t-" + $i.name), modelName: "Issue", team: (if $i.teamId then {id: $i.teamId} else null end), createdAt: "2026-02-01T00:00:00Z", owner: {name: "shim"}, organizationViewPreferences: null}]' ;;
   customViewUpdate)    edit "$D/views.json" --argjson i "$input" --arg id "$id" '.data.customViews.nodes |= map(if .id == $id then (. + ($i | del(.teamId)) | if ($i | has("teamId")) then .team = (if $i.teamId then {id: $i.teamId} else null end) else . end) else . end)' ;;
+  customViewDelete)    edit "$D/views.json" --arg id "$id" '.data.customViews.nodes |= map(select(.id != $id))' ;;
   viewPreferencesCreate) edit "$D/views.json" --argjson i "$input" '.data.customViews.nodes |= map(if .id == $i.customViewId then .organizationViewPreferences = {id: ("vp-" + .id), preferences: $i.preferences} else . end)' ;;
   viewPreferencesUpdate) edit "$D/views.json" --argjson i "$input" --arg id "$id" '.data.customViews.nodes |= map(if .organizationViewPreferences.id == $id then .organizationViewPreferences.preferences = $i.preferences else . end)' ;;
   favoriteCreate)      edit "$D/favorites.json" --argjson i "$input" '.data.favorites.nodes += [{id: ("f-" + $i.customViewId), customView: {id: $i.customViewId}}]' ;;
@@ -203,9 +221,10 @@ run() { # run <outfile> <args...> — runs the script under the shim; echoes exi
 rc=$(run "$WORK/t1.out"); ck "T1 no args exits 2" 2 "$rc"
 rc=$(run "$WORK/t1b.out" bogus --team TT); ck "T1 unknown subcommand exits 2" 2 "$rc"
 
-# T2 export: placeholders, skip rules, dedup, required flags, ordering, preferences, favorites
+# T2 export: placeholders, skip rules, dedup, required flags, ordering, preferences, favorites, retirement. --model names
+# the previous model explicitly: left to its default it would read the live assets/model.json, whose source is also BF.
 EXP="$WORK/exported.json"
-rc=$(run "$WORK/t2.out" export --team BF --profile src --out "$EXP"); ck "T2 export exits 0" 0 "$rc"
+rc=$(run "$WORK/t2.out" export --team BF --profile src --model "$PREV" --out "$EXP"); ck "T2 export exits 0" 0 "$rc"
 ck_has "T2 header names the favorites user" "favorites for k@basefund.com" "$WORK/t2.out"
 ck "T2 view names (base view included, portable, deduped, sorted)" '["${TEAM_NAME}","${TEAM_NAME}: Needs Decision","${TEAM_NAME}: Simple"]' "$(jq -c '[.views[].name]' "$EXP")"
 ck "T2 non-team workspace view excluded" null "$(jq '[.views[].name] | index("All Issues By Project")' "$EXP")"
@@ -223,6 +242,14 @@ ck "T2 required flag off for ux" false "$(jq '.labels[] | select(.name=="ux") | 
 ck "T2 states sorted by position then name" '["Backlog","Triage","Planned","Ready for Release","Done"]' "$(jq -c '[.states[].name]' "$EXP")"
 ck "T2 team settings captured" '{"triageEnabled":true,"defaultIssueState":"Backlog"}' "$(jq -c '.team' "$EXP")"
 ck "T2 source recorded" "basefund/BF" "$(jq -r '"\(.source.organization)/\(.source.team)"' "$EXP")"
+# Gone leaves the source → retired; Older stays retired; Needs Decision is back on the source → un-retired; Assigned to X
+# is still on the source (only unportable) → not retired.
+ck "T2 retired: dropped views plus earlier retirements, minus any the source still has" '["${TEAM_NAME}: Gone","${TEAM_NAME}: Older"]' "$(jq -c '.retired.views' "$EXP")"
+ck_has "T2 export lists the retired views" "    - \${TEAM_NAME}: Gone" "$WORK/t2.out"
+rc=$(run "$WORK/t2b.out" export --team BF --profile src --model "$PREV_OTHER" --out "$WORK/exported-b.json"); ck "T2b export exits 0" 0 "$rc"
+ck "T2b a previous model of another source retires nothing" '[]' "$(jq -c '.retired.views' "$WORK/exported-b.json")"
+rc=$(run "$WORK/t2c.out" export --team BF --profile src --model "$WORK/no-prev.json" --out "$WORK/exported-c.json"); ck "T2c export exits 0" 0 "$rc"
+ck "T2c no previous model retires nothing" '[]' "$(jq -c '.retired.views' "$WORK/exported-c.json")"
 
 # T3 check on the stale target: the plan and exit 1
 rc=$(run "$WORK/t3.out" check --team TT --profile tgt --model "$MODEL"); ck "T3 check exits 1 with gaps" 1 "$rc"
@@ -239,11 +266,14 @@ ck_re  "T3 base view create with team name substituted" 'VIEW +create +  Ops$' "
 ck_re  "T3 existing team-scoped view drifts on scope and preferences only" 'VIEW +update +  Ops: Simple +— scope,preferences$' "$WORK/t3.out"
 ck_re  "T3 favorite planned for the base view" 'FAVORITE +create +  Ops$' "$WORK/t3.out"
 ck_re  "T3 favorite planned for the label view" 'FAVORITE +create +  Ops: Simple$' "$WORK/t3.out"
-ck_has "T3 summary counts" "create 7 · update 4 · conflict 1 · extra 1" "$WORK/t3.out"
+ck_re  "T3 shared retired view planned for deletion" 'VIEW +delete +  Ops: Old Board +— retired: ' "$WORK/t3.out"
+ck_re  "T3 personal retired view left as extra" 'VIEW +extra +  Ops: Old Board +— retired from the model, but a personal view of p' "$WORK/t3.out"
+ck_re  "T3 a view the model never carried stays extra" 'VIEW +extra +  Ops: Custom +— not in the model' "$WORK/t3.out"
+ck_has "T3 summary counts" "create 7 · update 4 · delete 1 · conflict 1 · extra 3" "$WORK/t3.out"
 
 # T4 dry-run: nothing mutated
 rc=$(run "$WORK/t4.out" apply --team TT --profile tgt --model "$MODEL" --dry-run); ck "T4 dry-run exits 0" 0 "$rc"
-ck_has "T4 dry-run says so" "dry-run: 11 mutation(s) would run; nothing changed" "$WORK/t4.out"
+ck_has "T4 dry-run says so" "dry-run: 12 mutation(s) would run; nothing changed" "$WORK/t4.out"
 ck "T4 no mutations logged" 0 "$(wc -l < "$LINEAR_SHIM_LOG" | tr -d ' ')"
 
 # T5 apply: phases, substitution, scope move, preferences, favorites; convergence blocked only by the conflict
@@ -257,6 +287,8 @@ ck_has "T5 bug recolored" "label   updated  bug" "$WORK/t5.out"
 ck_has "T5 ux created" "label   created  ux" "$WORK/t5.out"
 ck_re  "T5 base view created" 'view +created +Ops$' "$WORK/t5.out"
 ck_has "T5 team-scoped view moved" "view    updated  Ops: Simple" "$WORK/t5.out"
+ck_has "T5 retired view deleted" "view    deleted  Ops: Old Board" "$WORK/t5.out"
+ck "T5 only the shared retired view is deleted" "t-v-old-shared" "$(grep '^customViewDelete' "$LINEAR_SHIM_LOG" | cut -f2 | tr '\n' ' ' | sed 's/ $//')"
 ck "T5 preferences written on both views" 2 "$(grep -c 'view    prefs' "$WORK/t5.out")"
 ck "T5 both views favorited" 2 "$(grep -c 'fav     created' "$WORK/t5.out")"
 ck "T5 exactly two states created by mutation (Triage came from the triage toggle)" 2 "$(grep -c '^workflowStateCreate' "$LINEAR_SHIM_LOG")"
@@ -275,8 +307,11 @@ n_before=$(wc -l < "$LINEAR_SHIM_LOG" | tr -d ' ')
 # T6 fix the conflict in Linear (fixture) → check converges; apply is a no-op
 jq '.data.issueLabels.nodes |= map(if .name == "specified" then .team = null else . end)' "$LINEAR_SHIM_FIX/tgt/labels.json" > "$WORK/l.tmp" && mv "$WORK/l.tmp" "$LINEAR_SHIM_FIX/tgt/labels.json"
 rc=$(run "$WORK/t6.out" check --team TT --profile tgt --model "$MODEL"); ck "T6 check converges after the conflict is fixed" 0 "$rc"
-ck_has "T6 says converged" "converged: nothing to create or update" "$WORK/t6.out"
+ck_has "T6 says converged" "converged: nothing to create, update or delete" "$WORK/t6.out"
 ck_re  "T6 Todo still reported extra (never deleted)" 'STATE +extra +Todo' "$WORK/t6.out"
+ck_re  "T6 personal retired view survives as extra" 'VIEW +extra +  Ops: Old Board' "$WORK/t6.out"
+ck_re  "T6 the team's own view survives as extra" 'VIEW +extra +  Ops: Custom' "$WORK/t6.out"
+ck_not "T6 no delete planned once converged" "VIEW     delete" "$WORK/t6.out"
 ck_re  "T6 favorites read back as ok" 'FAVORITE +ok +  Ops: Simple$' "$WORK/t6.out"
 rc=$(run "$WORK/t6b.out" apply --team TT --profile tgt --model "$MODEL"); ck "T6 apply on a converged team exits 0" 0 "$rc"
 ck_has "T6 apply is a no-op" "converged: nothing to do" "$WORK/t6b.out"
@@ -319,6 +354,7 @@ ck_has "T9 names workspace" "team 'ZZ' not found in workspace 'acme'" "$WORK/t9.
 
 # T10 missing model
 rc=$(run "$WORK/t10.out" check --team TT --profile tgt --model "$WORK/nope.json"); ck "T10 missing model exits 2" 2 "$rc"
+
 
 echo "linear-setup.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

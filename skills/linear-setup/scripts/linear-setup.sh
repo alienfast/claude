@@ -12,9 +12,11 @@
 # filters reference any OTHER workspace-specific id (assignees, projects, other teams) are skipped at export because
 # nothing could translate them. Every model view is applied as a WORKSPACE-level shared view (a team-scoped match is
 # moved there), carries the view's shared display preferences (layout, grouping, ordering, shown fields), and is
-# favorited for the authenticated user when the exporting user had it favorited. `apply` only creates and updates — it
-# never deletes, archives, or renames on its own — and converges: a second run plans zero mutations. plan.jq beside
-# this script owns the diff.
+# favorited for the authenticated user when the exporting user had it favorited. `apply` creates and updates, and deletes
+# only a RETIRED view: one an earlier export of the same source team carried that the source no longer has (`export`
+# accumulates them as the model's `retired.views`). It never deletes a state, a label, or a view the model never carried,
+# never archives or renames on its own, and converges: a second run plans zero mutations. plan.jq beside this script
+# owns the diff.
 #
 # --profile is passed through to linear-cli; without it linear-cli's own selection applies (LINEAR_CLI_PROFILE, then the
 # config's `current`). The header line prints the organization the API actually answered for — read it before `apply`.
@@ -39,7 +41,7 @@ REQUIRED_STATES=("Triage" "Backlog" "Planned" "In Progress" "Ready for Release" 
 # workspace, so they are left out.
 PREF_FIELDS="layout viewOrdering viewOrderingDirection issueGrouping issueSubGrouping issueNesting showCompletedIssues showParents showSubIssues showSubTeamIssues showTriageIssues showEmptyGroups showEmptyGroupsBoard showEmptyGroupsList showEmptySubGroups showEmptySubGroupsBoard showEmptySubGroupsList closedIssuesOrderedByRecency fieldId fieldStatus fieldPriority fieldDateCreated fieldDateUpdated fieldAssignee fieldEstimate fieldPullRequests fieldDueDate fieldLabels fieldProject fieldCycle fieldMilestone"
 
-usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() { echo "ERROR: $*" >&2; exit 2; }
 
 SUB="${1:-}"
@@ -132,9 +134,9 @@ print_plan() { # $1 actions
   jq -r '.[] | "  \(((.kind | ascii_upcase) + "        ")[0:8]) \((.op + "         ")[0:9]) \(if .required == true then "*" else " " end) \(.name)\(if (.detail // "") != "" then "  — " + .detail else "" end)"' <<<"$1"
 }
 
-summary() { # $1 actions → prints counts; returns 0 when nothing is missing/drifted/conflicting
-  jq -r '"  ok \(map(select(.op=="ok"))|length) · create \(map(select(.op=="create"))|length) · update \(map(select(.op=="update"))|length) · conflict \(map(select(.op=="conflict"))|length) · extra \(map(select(.op=="extra"))|length)"' <<<"$1"
-  jq -e 'map(select(.op == "create" or .op == "update" or .op == "conflict")) | length == 0' <<<"$1" >/dev/null
+summary() { # $1 actions → prints counts; returns 0 when nothing is missing/drifted/retired/conflicting
+  jq -r '"  ok \(map(select(.op=="ok"))|length) · create \(map(select(.op=="create"))|length) · update \(map(select(.op=="update"))|length) · delete \(map(select(.op=="delete"))|length) · conflict \(map(select(.op=="conflict"))|length) · extra \(map(select(.op=="extra"))|length)"' <<<"$1"
+  jq -e 'map(select(.op == "create" or .op == "update" or .op == "delete" or .op == "conflict")) | length == 0' <<<"$1" >/dev/null
 }
 
 mutate_ok() { # $1 envelope $2 payload field — dies unless success:true
@@ -218,6 +220,9 @@ run_actions() {
         if jq -e '.drift | index("preferences")' <<<"$a" >/dev/null; then
           set_view_prefs "$id" "$(jq -r '.prefsId // empty' <<<"$a")" "$(jq -c '.prefs // {}' <<<"$a")" "$name"
         fi ;;
+      view/delete)
+        res=$(gql mutate 'mutation($id: String!) { customViewDelete(id: $id) { success } }' -v "id=\"$id\"")
+        mutate_ok "$res" customViewDelete; echo "  view    deleted  $name" ;;
       favorite/create)
         vid=$(resolve_view_id "$snap" "$name")
         [ -n "$vid" ] || { echo "  SKIP  favorite $name — view not present yet" >&2; continue; }
@@ -232,7 +237,15 @@ cmd_export() {
   local snap out; snap=$(fetch_snapshot); header "$snap"
   out="${OUT:-$MODEL}"; mkdir -p "$(dirname "$out")"
   local req_l req_s; req_l=$(printf '%s\n' "${REQUIRED_LABELS[@]}" | jq -R . | jq -sc .); req_s=$(printf '%s\n' "${REQUIRED_STATES[@]}" | jq -R . | jq -sc .)
-  jq --arg exported_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson req_labels "$req_l" --argjson req_states "$req_s" '
+  # A view the previous model of this same source team carried (or had already retired) that the source no longer has
+  # at all becomes retired, so apply deletes it from every target. Only the source's own history can tell a view it
+  # dropped from one a target team made for itself, which is why nothing else is ever deleted.
+  local prev='[]'
+  if [ -f "$MODEL" ] && jq -e --arg o "$(jq -r .org.urlKey <<<"$snap")" --arg k "$(jq -r .team.key <<<"$snap")" \
+       '.source.organization == $o and .source.team == $k' "$MODEL" >/dev/null 2>&1; then
+    prev=$(jq -c '[.views[].name] + (.retired.views // []) | unique' "$MODEL")
+  fi
+  jq --arg exported_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson req_labels "$req_l" --argjson req_states "$req_s" --argjson prev "$prev" '
     def lc: ascii_downcase;
     def uuid_re: "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     .team.id as $tid | .team.name as $tname | .favorites as $favs
@@ -247,36 +260,41 @@ cmd_export() {
     | ($vs | map(select(.filterText | test(uuid_re)) | {name, reason: "filter references workspace-specific ids (assignee/project/other team) — not portable"})) as $skipped_ids
     | ($vs | map(select(.filterText | test(uuid_re) | not)) | group_by(.name)) as $groups
     | ($groups | map(select(length > 1) | .[1:][] | {name, reason: "duplicate name — kept the oldest"})) as $skipped_dups
+    | ([ $groups[] | .[0] | {name, description, icon: (.icon // null), color: (.color // null), filterData: (.filterText | fromjson),
+                            preferences: ((.organizationViewPreferences.preferences // {}) | with_entries(select(.value != null))),
+                            favorite: (.id as $id | any($favs[]; . == $id))} ] | sort_by(.name)) as $views
     | {
         source: {organization: .org.urlKey, team: .team.key, teamName: $tname, exportedAt: $exported_at},
         team: {triageEnabled: .team.triageEnabled, defaultIssueState: .team.defaultIssueState.name},
         states: ([ .team.states[] | {name, type, color, position, description: (.description // null), required: is_req($req_states)} ] | sort_by(.position, .name)),
         labels: ([ .labels[] | select(.team == null) | {name, color, description: (.description // null), isGroup: (.isGroup // false), parent: (.parent.name // null), required: is_req($req_labels)} ] | sort_by(.name | lc)),
-        views:  ([ $groups[] | .[0] | {name, description, icon: (.icon // null), color: (.color // null), filterData: (.filterText | fromjson),
-                                       preferences: ((.organizationViewPreferences.preferences // {}) | with_entries(select(.value != null))),
-                                       favorite: (.id as $id | any($favs[]; . == $id))} ] | sort_by(.name)),
-        skipped: {views: ($skipped_ids + $skipped_dups)}
+        views: $views,
+        skipped: {views: ($skipped_ids + $skipped_dups)},
+        retired: {views: ($prev - [$vs[].name] | sort)}
       }' <<<"$snap" > "$out"
-  jq -r --arg out "$out" '"wrote \($out): \(.states|length) states, \(.labels|length) labels (\([.labels[]|select(.required)]|length) required), \(.views|length) views (\([.views[]|select(.favorite)]|length) favorited)" + (if (.skipped.views|length) > 0 then "\n  skipped views:\n" + ([.skipped.views[] | "    - \(.name): \(.reason)"] | join("\n")) else "" end)' "$out"
+  jq -r --arg out "$out" '"wrote \($out): \(.states|length) states, \(.labels|length) labels (\([.labels[]|select(.required)]|length) required), \(.views|length) views (\([.views[]|select(.favorite)]|length) favorited), \(.retired.views|length) retired"
+    + (if (.skipped.views|length) > 0 then "\n  skipped views:\n" + ([.skipped.views[] | "    - \(.name): \(.reason)"] | join("\n")) else "" end)
+    + (if (.retired.views|length) > 0 then "\n  retired views (apply deletes them from every target):\n" + ([.retired.views[] | "    - \(.)"] | join("\n")) else "" end)' "$out"
 }
 
 cmd_check() {
   local snap actions; snap=$(fetch_snapshot); header "$snap"; actions=$(plan "$snap")
   print_plan "$actions"
-  if summary "$actions"; then echo "converged: nothing to create or update"; exit 0; fi
+  if summary "$actions"; then echo "converged: nothing to create, update or delete"; exit 0; fi
   echo "gaps remain — run: linear-setup.sh apply --team $TEAM${PROFILE:+ --profile $PROFILE}"; exit 1
 }
 
 cmd_apply() {
   local snap actions; snap=$(fetch_snapshot); header "$snap"; actions=$(plan "$snap")
   echo "plan:"; print_plan "$actions"
-  local n; n=$(jq 'map(select(.op == "create" or .op == "update")) | length' <<<"$actions")
+  local n; n=$(jq 'map(select(.op == "create" or .op == "update" or .op == "delete")) | length' <<<"$actions")
   if [ "$DRY" = 1 ]; then summary "$actions" || true; echo "dry-run: $n mutation(s) would run; nothing changed"; exit 0; fi
   if [ "$n" = 0 ]; then summary "$actions" && { echo "converged: nothing to do"; exit 0; } || { echo "nothing to apply, but conflicts remain (fix in Linear, then re-run check)"; exit 1; }; fi
   echo "applying:"
   # Phase 1 — triage on (Linear mints the Triage state itself). Phase 2 — states. Phase 3 — everything that depends on
-  # states existing (default state) or on other labels existing (groups before children), then views. Phase 4 — favorites,
-  # once every view exists. Re-snapshot between phases so each phase resolves ids the previous one just created.
+  # states existing (default state) or on other labels existing (groups before children), then views, retired ones deleted
+  # last. Phase 4 — favorites, once every view exists. Re-snapshot between phases so each phase resolves ids the previous
+  # one just created.
   run_actions "$snap" "$actions" 'select(.kind == "team" and .name == "triageEnabled")'
   snap=$(fetch_snapshot); actions=$(plan "$snap")
   run_actions "$snap" "$actions" 'select(.kind == "state" and (.op == "create" or .op == "update"))'
@@ -286,6 +304,7 @@ cmd_apply() {
   snap=$(fetch_snapshot); actions=$(plan "$snap")
   run_actions "$snap" "$actions" 'select(.kind == "label" and (.op == "create" or .op == "update"))'
   run_actions "$snap" "$actions" 'select(.kind == "view" and (.op == "create" or .op == "update"))'
+  run_actions "$snap" "$actions" 'select(.kind == "view" and .op == "delete")'
   snap=$(fetch_snapshot); actions=$(plan "$snap")
   run_actions "$snap" "$actions" 'select(.kind == "favorite" and .op == "create")'
   # Other scripts resolve states through linear-cli's Statuses cache (linear skill gotcha #23) — a state minted seconds
