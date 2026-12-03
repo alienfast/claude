@@ -8,6 +8,8 @@
 # fails open on every case — the cap must not depend on the local meter.
 
 set -uo pipefail
+# A checkout may set its own burn rate in its settings env, and every session it starts inherits it; the arms pin the default.
+unset FLEET_WEEKLY_BURN
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fleet-cap.sh"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
