@@ -3,7 +3,7 @@
     "organization": "basefund",
     "team": "BF",
     "teamName": "Product",
-    "exportedAt": "2026-09-11T20:42:37Z"
+    "exportedAt": "2026-12-03T20:43:41Z"
   },
   "team": {
     "triageEnabled": true,
@@ -101,6 +101,14 @@
       "required": false
     },
     {
+      "name": "deploy-gated",
+      "color": "#6B7280",
+      "description": null,
+      "isGroup": false,
+      "parent": null,
+      "required": true
+    },
+    {
       "name": "design",
       "color": "#4cb782",
       "description": null,
@@ -155,6 +163,14 @@
       "isGroup": false,
       "parent": null,
       "required": true
+    },
+    {
+      "name": "image-scan",
+      "color": "#4EA7FC",
+      "description": null,
+      "isGroup": false,
+      "parent": null,
+      "required": false
     },
     {
       "name": "keeper",
@@ -229,14 +245,6 @@
       "required": true
     },
     {
-      "name": "deploy-gated",
-      "color": "#6B7280",
-      "description": null,
-      "isGroup": false,
-      "parent": null,
-      "required": true
-    },
-    {
       "name": "specified",
       "color": "#10B981",
       "description": null,
@@ -289,8 +297,13 @@
         ]
       },
       "preferences": {
+        "issueGrouping": "workflowState",
+        "issueSubGrouping": "none",
         "layout": "board",
-        "showTriageIssues": true
+        "showCompletedIssues": "all",
+        "showSubIssues": true,
+        "showTriageIssues": true,
+        "viewOrdering": "priority"
       },
       "favorite": true
     },
@@ -341,6 +354,40 @@
       "preferences": {
         "layout": "board",
         "showTriageIssues": true
+      },
+      "favorite": true
+    },
+    {
+      "name": "${TEAM_NAME}: Created Today",
+      "description": "Issues in the ${TEAM_NAME} team created within the last day",
+      "icon": "Calendar",
+      "color": "#bec2c8",
+      "filterData": {
+        "and": [
+          {
+            "team": {
+              "id": {
+                "in": [
+                  "${TEAM_ID}"
+                ]
+              }
+            }
+          },
+          {
+            "createdAt": {
+              "gte": "-P1D"
+            }
+          }
+        ]
+      },
+      "preferences": {
+        "issueGrouping": "workflowState",
+        "issueSubGrouping": "none",
+        "layout": "board",
+        "showCompletedIssues": "all",
+        "showSubIssues": true,
+        "showTriageIssues": true,
+        "viewOrdering": "priority"
       },
       "favorite": true
     },
@@ -498,6 +545,287 @@
                 }
               ]
             }
+          },
+          {
+            "hasBlockedByRelations": {
+              "eq": false
+            }
+          },
+          {
+            "labels": {
+              "or": [
+                {
+                  "every": {
+                    "and": [
+                      {
+                        "name": {
+                          "nin": [
+                            "epic"
+                          ]
+                        }
+                      },
+                      {
+                        "parent": {
+                          "name": {
+                            "nin": [
+                              "epic"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "length": {
+                    "eq": 0
+                  }
+                },
+                {
+                  "null": true
+                }
+              ]
+            }
+          },
+          {
+            "labels": {
+              "or": [
+                {
+                  "every": {
+                    "and": [
+                      {
+                        "name": {
+                          "nin": [
+                            "needs decision"
+                          ]
+                        }
+                      },
+                      {
+                        "parent": {
+                          "name": {
+                            "nin": [
+                              "needs decision"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "length": {
+                    "eq": 0
+                  }
+                },
+                {
+                  "null": true
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "preferences": {
+        "layout": "board",
+        "showTriageIssues": true
+      },
+      "favorite": true
+    },
+    {
+      "name": "${TEAM_NAME}: Fleet Workable (blocked)",
+      "description": "Issues in the ${TEAM_NAME} team tagged specified, with no human, solo, keeper, or epic labels, no assignee, and no blocking dependencies",
+      "icon": "BlockedByIssue",
+      "color": "#bec2c8",
+      "filterData": {
+        "and": [
+          {
+            "team": {
+              "id": {
+                "in": [
+                  "${TEAM_ID}"
+                ]
+              }
+            }
+          },
+          {
+            "labels": {
+              "and": [
+                {
+                  "or": [
+                    {
+                      "name": {
+                        "eq": "specified"
+                      }
+                    },
+                    {
+                      "parent": {
+                        "name": {
+                          "eq": "specified"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "labels": {
+              "or": [
+                {
+                  "every": {
+                    "and": [
+                      {
+                        "name": {
+                          "nin": [
+                            "human"
+                          ]
+                        }
+                      },
+                      {
+                        "parent": {
+                          "name": {
+                            "nin": [
+                              "human"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "length": {
+                    "eq": 0
+                  }
+                },
+                {
+                  "null": true
+                }
+              ]
+            }
+          },
+          {
+            "labels": {
+              "or": [
+                {
+                  "every": {
+                    "and": [
+                      {
+                        "name": {
+                          "nin": [
+                            "solo"
+                          ]
+                        }
+                      },
+                      {
+                        "parent": {
+                          "name": {
+                            "nin": [
+                              "solo"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "length": {
+                    "eq": 0
+                  }
+                },
+                {
+                  "null": true
+                }
+              ]
+            }
+          },
+          {
+            "labels": {
+              "or": [
+                {
+                  "every": {
+                    "and": [
+                      {
+                        "name": {
+                          "nin": [
+                            "keeper"
+                          ]
+                        }
+                      },
+                      {
+                        "parent": {
+                          "name": {
+                            "nin": [
+                              "keeper"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "length": {
+                    "eq": 0
+                  }
+                },
+                {
+                  "null": true
+                }
+              ]
+            }
+          },
+          {
+            "assignee": {
+              "or": [
+                {
+                  "null": true
+                }
+              ]
+            }
+          },
+          {
+            "hasBlockedByRelations": {
+              "eq": true
+            }
+          },
+          {
+            "labels": {
+              "or": [
+                {
+                  "every": {
+                    "and": [
+                      {
+                        "name": {
+                          "nin": [
+                            "epic"
+                          ]
+                        }
+                      },
+                      {
+                        "parent": {
+                          "name": {
+                            "nin": [
+                              "epic"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "length": {
+                    "eq": 0
+                  }
+                },
+                {
+                  "null": true
+                }
+              ]
+            }
           }
         ]
       },
@@ -600,52 +928,6 @@
       "favorite": true
     },
     {
-      "name": "${TEAM_NAME}: Needs Decision",
-      "description": "Issues in the ${TEAM_NAME} team that need a decision",
-      "icon": null,
-      "color": "#bec2c8",
-      "filterData": {
-        "and": [
-          {
-            "team": {
-              "id": {
-                "in": [
-                  "${TEAM_ID}"
-                ]
-              }
-            }
-          },
-          {
-            "labels": {
-              "and": [
-                {
-                  "or": [
-                    {
-                      "name": {
-                        "eq": "needs decision"
-                      }
-                    },
-                    {
-                      "parent": {
-                        "name": {
-                          "eq": "needs decision"
-                        }
-                      }
-                    }
-                  ]
-                }
-              ]
-            }
-          }
-        ]
-      },
-      "preferences": {
-        "layout": "board",
-        "showTriageIssues": true
-      },
-      "favorite": true
-    },
-    {
       "name": "${TEAM_NAME}: Needs Requester",
       "description": "Issues in the ${TEAM_NAME} team waiting on an answer from the person who filed them",
       "icon": "Users",
@@ -692,8 +974,8 @@
       "favorite": true
     },
     {
-      "name": "${TEAM_NAME}: Not Specified",
-      "description": "Issues for the ${TEAM_NAME} team that do not have specified labels",
+      "name": "${TEAM_NAME}: Needs Spec",
+      "description": "Issues for the ${TEAM_NAME} team that need spec",
       "icon": "Label",
       "color": "#bec2c8",
       "filterData": {
@@ -708,40 +990,30 @@
             }
           },
           {
-            "labels": {
-              "or": [
-                {
-                  "every": {
-                    "and": [
-                      {
-                        "name": {
-                          "nin": [
-                            "specified"
-                          ]
-                        }
-                      },
-                      {
-                        "parent": {
+            "or": [
+              {
+                "labels": {
+                  "and": [
+                    {
+                      "or": [
+                        {
                           "name": {
-                            "nin": [
-                              "specified"
-                            ]
+                            "eq": "needs decision"
+                          }
+                        },
+                        {
+                          "parent": {
+                            "name": {
+                              "eq": "needs decision"
+                            }
                           }
                         }
-                      }
-                    ]
-                  }
-                },
-                {
-                  "length": {
-                    "eq": 0
-                  }
-                },
-                {
-                  "null": true
+                      ]
+                    }
+                  ]
                 }
-              ]
-            }
+              }
+            ]
           }
         ]
       },
@@ -897,17 +1169,15 @@
   "skipped": {
     "views": [
       {
-        "name": "Engineering",
-        "reason": "filter references workspace-specific ids (assignee/project/other team) — not portable"
-      },
-      {
         "name": "Assigned to Blake",
         "reason": "filter references workspace-specific ids (assignee/project/other team) — not portable"
-      },
-      {
-        "name": "${TEAM_NAME}: Needs Decision",
-        "reason": "duplicate name — kept the oldest"
       }
+    ]
+  },
+  "retired": {
+    "views": [
+      "${TEAM_NAME}: Needs Decision",
+      "${TEAM_NAME}: Not Specified"
     ]
   }
 }
