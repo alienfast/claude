@@ -72,7 +72,8 @@
           "questions": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 160
             },
             "description": "for ask-filer: one to three, fewer is better, each at most 160 characters and answerable in a sentence or by picking one of the options it names; only what blocks the spec, each carrying the one fact the person needs to answer it; screens, buttons and records named the way the app shows them, never a file, class or field name",
             "maxItems": 3

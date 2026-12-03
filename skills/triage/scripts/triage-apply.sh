@@ -27,6 +27,9 @@
 # ask itself, the rest at the end of the batch); cancel, ship-close and duplicate leave the pool, so their proposals
 # are filed under applied/ without a marker.
 #
+# Every id is re-read live first (pool-gate.zsh): an issue that left the pool or was claimed since the scan is skipped and its
+# proposal dropped, never written to.
+#
 # The requester hold: a cancel of a held issue re-reads it live first. A comment or description edit newer than the
 # scan saw drops the proposal so the next scan reads the reply, and an unanswered ask is never canceled before its
 # date. Every other disposition releases a hold it finds (narrow through its marker, in triage-apply-markers.sh): the
@@ -58,7 +61,7 @@ mkdir -p "$PROP/applied" "$BODIES"
 DATE=$(date +%F)
 [ -n "$DUE" ] || DUE=$(date -v+7d +%F 2>/dev/null || date -d '+7 days' +%F)
 [[ "$DUE" == [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] ]] || { echo "--due must be YYYY-MM-DD" >&2; exit 1; }
-ME=""; [ "$DISP" = ask-filer ] && ME=$(linear-cli users me -o json | jq -r '.email')
+source "$HERE/pool-gate.zsh"; export ME
 first_name() { local e="$1"; e=${e%%@*}; e=${e%%.*}; printf '%s' "${(C)e}"; }
 post() { [ "$DRY" -eq 1 ] && { echo "-- would post to $1:"; sed -n '1,12p' "$2"; return 0; }; "$SCRIPTS/linear-post.sh" comment "$1" "$2" >/dev/null; }
 row_of() { jq -r --arg id "$1" "select(.id==\$id) | $2" "$CHEAP" | sed -n '1p'; }
@@ -85,6 +88,9 @@ for id in ${(s:,:)IDS}; do
   f="$PROP/$id.json"
   [ -s "$f" ] || { echo "skip $id: no pending proposal"; continue; }
   d=$(jq -r '.disposition' "$f"); [ "$d" = "$DISP" ] || { echo "skip $id: proposal says $d, not $DISP"; continue; }
+  why=$(in_pool "$id"); gate=$?
+  [ $gate -eq 2 ] && { echo "skip $id: could not re-read it (a rate limit or the network) — the proposal stays pending; re-run the batch"; continue; }
+  [ $gate -eq 1 ] && { [ "$DRY" -eq 1 ] || rm -f "$f"; echo "skip $id: $why since the scan — proposal dropped; the next scan reads it if it returns to the pool"; continue; }
   sha=$(jq -r '.sha' "$f"); ev=$(jq -r '.evidence' "$f"); report=$(jq -r '.report' "$f"); body="$BODIES/$id-$DISP.md"
   case "$DISP" in
     cancel)

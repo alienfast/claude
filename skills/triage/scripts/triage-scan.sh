@@ -66,11 +66,18 @@ mkdir -p "$PROP/raw"
 git rev-parse --show-toplevel >/dev/null 2>&1 || { echo "run from inside the project checkout" >&2; exit 1; }
 
 if [ "$SUMMARY" -eq 1 ]; then
-  n=$(ls "$PROP"/*.json 2>/dev/null | grep -vc '/raw/'); echo "proposals: $n"
-  cat "$PROP"/BF-*.json "$PROP"/[A-Z]*-*.json 2>/dev/null | jq -rs 'unique_by(.id) | group_by(.disposition) | map("  \(.[0].disposition): \(length)") | .[]'
+  # A pending proposal outlives its scan, so one whose issue has no unclaimed row in the pool file is listed apart, never in its
+  # disposition's batch. Display only: the pool file is as old as its script pass, and the appliers' live re-read is the gate.
+  files=("$PROP"/[A-Z]*-*.json(N)); all='[]'
+  [ ${#files[@]} -gt 0 ] && all=$(jq -s -c --argjson pool "$(jq -s -c '[.[] | select(.claimed | not) | .id]' "$CHEAP")" \
+    'unique_by(.id) | map(. + {in_pool: (.id as $i | $pool | index($i) != null)})' "${files[@]}")
+  echo "proposals: $(jq 'length' <<<"$all")"
+  jq -r 'map(select(.in_pool)) | group_by(.disposition) | map("  \(.[0].disposition): \(length)") | .[]' <<<"$all"
   echo "--- by disposition (id · verdict · evidence) ---"
-  cat "$PROP"/[A-Z]*-*.json 2>/dev/null | jq -rs 'unique_by(.id) | sort_by(.disposition, .id) | .[] | select(.disposition != "keep") | "\(.disposition)\t\(.id)\t\(.verdict)\t\(.evidence[:160])"'
-  echo "--- escalated/unsettled ---"; cat "$PROP"/[A-Z]*-*.json 2>/dev/null | jq -rs '.[] | select(.escalate) | "  \(.id)\t\(.evidence[:120])"'
+  jq -r 'map(select(.in_pool and .disposition != "keep")) | sort_by(.disposition, .id) | .[] | "\(.disposition)\t\(.id)\t\(.verdict)\t\(.evidence[:160])"' <<<"$all"
+  echo "--- not in the pool file (left or claimed since; the appliers drop them) ---"
+  jq -r 'map(select(.in_pool | not)) | sort_by(.id) | .[] | "  \(.id)\t\(.disposition)\tscanned \(.scanned_at[:10])"' <<<"$all"
+  echo "--- escalated/unsettled ---"; jq -r 'map(select(.in_pool and .escalate)) | .[] | "  \(.id)\t\(.evidence[:120])"' <<<"$all"
   [ -f "$LOG" ] && { echo "--- cost ---"; awk -F'\t' '/^group/ {c+=$5; d+=$6; g++} END {printf "  groups=%d cost=$%.2f wall=%.0fmin\n", g, c, d/60000}' "$LOG"; }
   exit 0
 fi

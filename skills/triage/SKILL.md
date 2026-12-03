@@ -122,9 +122,14 @@ same day.)
 
 ## Step 4: Apply — dispositions from proposals, batched by verdict
 
-Start from `triage-scan.sh --summary`. **Keeps and hand-to-spec listings need no approval** — their only write is the
-marker (`scripts/triage-apply-markers.sh`, which posts from the proposals and files each one under `applied/`) — so post
-those first, and repeat that pass as scan batches land. Then present each remaining verdict group as a numbered list
+Start from `triage-scan.sh --summary`. The appliers re-read each issue before writing and drop a proposal whose issue has
+left the pool or been claimed since the scan, and `--summary` lists those apart: a scan runs for hours beside a fleet, and
+a pending proposal outlives its scan. Never re-run the script pass between the scan and the apply, since the held-cancel
+check compares the live issue with the pool file as the scan saw it, and never file an unapplied proposal under
+`applied/`, which stops the scan from reading that issue again. **Keeps and hand-to-spec listings need no approval** —
+their only write is the marker (`scripts/triage-apply-markers.sh`, which posts from the proposals and files each one
+under `applied/`) — so post those first, and repeat that pass as scan batches land. Then present each remaining
+verdict group as a numbered list
 (`ID — title — verdict — evidence line`, from the proposal files) and one AskUserQuestion per group, at most four
 questions per call, recommended action first. The user corrects a stance; they never adjudicate an unweighted list.
 **Freeze the id list at presentation time and hand the applier exactly that list** —

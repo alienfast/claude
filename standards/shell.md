@@ -44,6 +44,13 @@ deterministic traps below with the fix in its message.
   first: no match aborts the call with `no matches found`; a match silently substitutes filenames and the command runs on
   the wrong argument and exits 0. Inside a pipeline the abort is subshell-contained, so a trailing `|| echo none` turns a
   search that never ran into a verified empty result.
+- `(N)` (NULL_GLOB) is a glob qualifier only in a script run as `zsh x.sh`, and there an unmatched `dir/*.json(N)`
+  expands to no words, so the command falls back to its default input: `ls dir/*.json(N) | wc -l` counts the cwd's
+  entries, `du` sizes `.`, and `cat`, `jq`, `grep` and `wc` read stdin. Count or iterate through an array:
+  `files=(dir/*.json(N)); echo ${#files}`. In a tool call `(N)` is literal text, since the harness starts each call with
+  `setopt NO_BARE_GLOB_QUAL NO_EXTENDED_GLOB` (`ps -ww -o command= -p $$` shows it): `dir/*.json(N)` aborts with
+  `no matches found` even when files match, and a `2>/dev/null | wc -l` count of it reads zero. There, count with
+  `find dir -maxdepth 1 -name '*.json' | wc -l` or `setopt nullglob; files=(dir/*.json); echo ${#files}`.
 
 ## Redirects
 

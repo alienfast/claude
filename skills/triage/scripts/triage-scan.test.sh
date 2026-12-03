@@ -89,6 +89,23 @@ out=$(cd "$R" && HOME="$FAKEHOME" TRIAGE_TEST_ARGV="$ARGV2" zsh "$SCRIPT" --out 
 ckeq "with the flag the run exits clean" 0 "$rc"
 ckeq "with the flag the unchanged row gets a proposal" yes "$([ -s "$OUT2/triage-proposals/TT-1.json" ] && echo yes || echo no)"
 
+# The schema is where an over-long ask is refused (the CLI checks --json-schema on every StructuredOutput call and the agent
+# rewrites); the applier's limits only catch a hand-edited proposal. Prose alone did not hold: 16 of a 2026-12-03 scan's 41
+# asks ran past 160 characters when the limit lived only in the field's description.
+echo "== the schema caps each ask at the applier's limits =="
+SCHEMA="$HERE/proposal.schema.json"; APPLY="$HERE/triage-apply.sh"
+ckeq "the schema caps each question at the applier's Q_CHARS_MAX" "$(sed -n 's/.*Q_CHARS_MAX=\([0-9]*\).*/\1/p' "$APPLY")" "$(jq '.properties.issues.items.properties.questions.items.maxLength' "$SCHEMA")"
+ckeq "the schema caps the question count at the applier's Q_COUNT_MAX" "$(sed -n 's/.*Q_COUNT_MAX=\([0-9]*\).*/\1/p' "$APPLY")" "$(jq '.properties.issues.items.properties.questions.maxItems' "$SCHEMA")"
+
+# A pending proposal outlives its scan: on 2026-12-03 the summary still offered a 2026-11-12 cancel for an issue long since Done.
+echo "== --summary lists a proposal whose issue is not in the pool file apart from its batch =="
+jq -n '{id:"ZZ-9", disposition:"cancel", verdict:"STALE", evidence:"gone", scanned_at:"2026-11-12T00:00:00Z"}' > "$OUT/triage-proposals/ZZ-9.json"
+sum=$(cd "$R" && HOME="$FAKEHOME" zsh "$SCRIPT" --out "$OUT" --summary 2>&1)
+ckeq "the stale proposal is not offered in its disposition's batch" 0 "$(printf '%s\n' "$sum" | sed -n '/^--- by disposition/,/^--- not in the pool/p' | grep -c 'ZZ-9')"
+ckeq "it is listed under its own heading" 1 "$(printf '%s\n' "$sum" | sed -n '/^--- not in the pool/,/^--- escalated/p' | grep -c 'ZZ-9')"
+ckeq "nor counted under its disposition" 0 "$(printf '%s\n' "$sum" | grep -c '^  cancel: ')"
+ckeq "the proposal still in the pool is counted under its own" 1 "$(printf '%s\n' "$sum" | grep -cx '  keep: 1')"
+
 echo
 echo "triage-scan: $pass passed, $fail failed"
 [ "$fail" = 0 ]

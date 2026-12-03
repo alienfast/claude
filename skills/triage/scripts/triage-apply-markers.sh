@@ -11,6 +11,9 @@
 # The marker's sha is the proposal's `sha` (what the agent measured), never HEAD at post time, and its
 # subjects are the proposal's curated list — that is what the next script pass's fast path reads.
 #
+# Each issue is re-read live first (pool-gate.zsh): one that left the pool or was claimed since the scan gets no marker, and its
+# proposal is dropped rather than filed under applied/, which would stop the scan from ever reading it again.
+#
 # A marked issue that the script pass saw on the requester hold has its hold released, unless the disposition is
 # ask-filer (a follow-up keeps it): any other verdict means the requester's answer was enough to move the issue on.
 set -o pipefail
@@ -27,13 +30,20 @@ while [ $# -gt 0 ]; do
 done
 HERE=${0:A:h}; SCRIPTS=$HERE/../../../scripts
 PROP="$OUT/triage-proposals"; CHEAP="$OUT/triage-cheap.ndjson"; mkdir -p "$PROP/applied" "$OUT/triage-markers"
+source "$HERE/pool-gate.zsh"
 verdict_for() { case "$1" in keep) echo keep ;; hand-to-spec) echo spec ;; ask-filer) echo filer ;; regroom) echo regroom ;; narrow) echo narrowed ;; certify) echo certified ;; *) echo "$1" ;; esac; }
-ok=0; fail=0; skipped=0
+ok=0; fail=0; skipped=0; left=0
 for f in "$PROP"/[A-Z]*-*.json(N); do
   [ -s "$f" ] || continue
   id=$(jq -r '.id' "$f"); disp=$(jq -r '.disposition' "$f")
   case ",$DISP," in *",$disp,"*) ;; *) skipped=$((skipped+1)); continue ;; esac
   if [ -n "$IDS" ]; then case ",$IDS," in *",$id,"*) ;; *) continue ;; esac; fi
+  why=$(in_pool "$id"); gate=$?
+  if [ $gate -eq 2 ]; then echo "skip $id: could not re-read it (a rate limit or the network) — the proposal stays pending"; fail=$((fail+1)); continue; fi
+  if [ $gate -eq 1 ]; then
+    [ "$DRY" -eq 1 ] || rm -f "$f"; left=$((left+1))
+    echo "skip $id: $why since the scan — proposal dropped; the next scan reads it if it returns to the pool"; continue
+  fi
   sha=$(jq -r '.sha' "$f"); date=$(jq -r '.scanned_at[:10]' "$f")
   subjects=$(jq -r '(.subjects // []) | map(select(length>0)) | if length==0 then "none" else join(",") end' "$f")
   note=$(jq -r '[.evidence, (if .disposition=="hand-to-spec" and (.open_question // "") != "" then "Open for /spec: " + .open_question else empty end), (if (.renames // []) | length > 0 then "Renames: " + (.renames | join("; ")) else empty end)] | join("\n")' "$f")
@@ -47,4 +57,4 @@ for f in "$PROP"/[A-Z]*-*.json(N); do
     fi
   else fail=$((fail+1)); echo "FAILED $id"; fi
 done
-echo "markers posted=$ok failed=$fail skipped(other dispositions)=$skipped"
+echo "markers posted=$ok failed=$fail left-the-pool=$left skipped(other dispositions)=$skipped"

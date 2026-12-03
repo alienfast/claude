@@ -60,6 +60,7 @@ case "${1:-} ${2:-}" in
       *'comments(first:50)'*) cat "$FIX/live-$id.json" ;;
       *'assignee { email } creator { email }'*) cat "$FIX/issue-$id.json" ;;
       *'history(first:50)'*) if [ -f "$FIX/history-$id.json" ]; then cat "$FIX/history-$id.json"; else echo '{"data":{"issue":{"history":{"nodes":[]}}}}'; fi ;;
+      *'state{name type}'*) if [ -f "$FIX/gate-$id.json" ]; then cat "$FIX/gate-$id.json"; else echo '{"data":{"issue":{"state":{"name":"Backlog","type":"backlog"},"assignee":null,"labels":{"nodes":[]}}}}'; fi ;;
       *) echo "shim: unexpected query: $text" >&2; exit 9 ;;
     esac ;;
   "api mutate")
@@ -267,6 +268,11 @@ out=$(cd "$R" && run zsh "$HERE/triage-apply.sh" --out "$A" --disposition ask-fi
 has "an ask with no question is refused, never padded with a stock one" 'skip AA-1: the ask must be 1 to 3 questions' <(printf '%s\n' "$out")
 rm -f "$A/triage-proposals/AA-1.json"
 
+gate() { # gate <id> <state name> <state type> <assignee email|-> [label] — what the pool gate reads live
+  jq -n --arg n "$2" --arg t "$3" --arg a "$4" --arg l "${5:-}" '{data:{issue:{state:{name:$n, type:$t}, assignee:(if $a == "-" then null else {email:$a} end),
+    labels:{nodes:(if $l == "" then [] else [{name:$l}] end)}}}}' > "$FIX/gate-$1.json"
+}
+
 echo "== triage-apply.sh cancel: re-read live, never before the date =="
 live() { # live <id> <due> <reply|->
   jq -n --arg due "$2" --arg reply "$3" --arg ask "$ASK_PAST" '{data:{issue:{dueDate:$due, labels:{nodes:[{name:"needs requester"}]}, history:{nodes:[]},
@@ -284,7 +290,9 @@ ckeq "that proposal stays pending" yes "$([ -s "$A/triage-proposals/CC-2.json" ]
 prop CC-3 cancel unanswered; jq '.model = "script"' "$A/triage-proposals/CC-3.json" > "$A/cc3.json" && mv "$A/cc3.json" "$A/triage-proposals/CC-3.json"
 live CC-3 2000-01-01 -; : > "$LOG"; rm -rf "$FIX/comments"; echo "$OK_RELEASE" > "$FIX/update.json"
 echo '{"data":{"issue":{"assignee":{"email":"r@example.com"},"creator":{"email":"r@example.com"}}}}' > "$FIX/issue-CC-3.json"
+gate CC-3 Backlog backlog r@example.com 'needs requester'
 out=$(cd "$R" && run zsh "$HERE/triage-apply.sh" --out "$A" --disposition cancel --ids CC-3 2>&1)
+lacks "a held issue's requester is not a claim: the pool gate lets it through" 'skip CC-3' <(printf '%s\n' "$out")
 ckeq "past the date with no answer, the cancel is two lines: what went unanswered, and how to reopen into the status it left" "$(printf '%s\n\n%s' 'Canceled by /triage: the questions asked on 1999-12-25 were not answered by 2000-01-01.' 'To reopen, answer them in a comment and move this issue back to Backlog.')" "$(cat "$FIX/comments/0-CC-3.md")"
 ckeq "the issue is canceled" Canceled "$(cat "$FIX/state-CC-3" 2>/dev/null)"
 has "the hold is released with it" 'RELEASED CC-3' <(printf '%s\n' "$out")
@@ -299,6 +307,36 @@ arow DD-1 r@example.com false 0 - 0 Backlog >> "$A/triage-cheap.ndjson"; prop DD
 out=$(cd "$R" && run zsh "$HERE/triage-apply.sh" --out "$A" --disposition cancel --ids DD-1 --dry-run 2>&1)
 has "an ordinary cancel keeps its report, in the collapsed form Linear renders" '+++ Revalidation report' "$A/triage-apply-bodies/DD-1-cancel.md"
 lacks "and never in an HTML block, which Linear shows as plain text" '<details>' "$A/triage-apply-bodies/DD-1-cancel.md"
+
+# 2026-12-03: three proposals from 2026-11-12 sat pending on issues long since Done; as presented, apply would have moved one from
+# Done to Canceled and posted a marker on another. A fleet also claims issues while a scan runs, and the hold reassigns an issue.
+echo "== the appliers write only to an issue still in the pool =="
+arow EE-1 r@example.com false 0 - 0 Backlog >> "$A/triage-cheap.ndjson"; prop EE-1 cancel; gate EE-1 Done completed -
+: > "$LOG"; rm -rf "$FIX/comments"; rm -f "$FIX/state-EE-1"
+out=$(cd "$R" && run zsh "$HERE/triage-apply.sh" --out "$A" --disposition cancel --ids EE-1 --dry-run 2>&1)
+ckeq "a dry run keeps the proposal of an issue that left the pool" yes "$([ -s "$A/triage-proposals/EE-1.json" ] && echo yes || echo no)"
+out=$(cd "$R" && run zsh "$HERE/triage-apply.sh" --out "$A" --disposition cancel --ids EE-1 2>&1)
+has "a proposal whose issue closed since the scan is skipped, naming the state it is in now" 'skip EE-1: now Done since the scan' <(printf '%s\n' "$out")
+ckeq "the closed issue is never moved to Canceled" no "$([ -f "$FIX/state-EE-1" ] && echo yes || echo no)"
+ckeq "nothing is posted on it" no "$([ -d "$FIX/comments" ] && echo yes || echo no)"
+ckeq "its proposal is dropped, never filed under applied/, where the scan would skip the issue for good" no/no \
+  "$([ -e "$A/triage-proposals/EE-1.json" ] && echo yes || echo no)/$([ -e "$A/triage-proposals/applied/EE-1.json" ] && echo yes || echo no)"
+arow FF-1 r@example.com false 0 - 0 Backlog >> "$A/triage-cheap.ndjson"; prop FF-1 ask-filer; gate FF-1 Backlog backlog dev@example.com; : > "$LOG"
+out=$(cd "$R" && run zsh "$HERE/triage-apply.sh" --out "$A" --disposition ask-filer --ids FF-1 --due 2999-01-01 2>&1)
+has "an issue someone claimed since the scan is skipped, naming who has it" 'skip FF-1: now Backlog, assigned to dev@example.com since the scan' <(printf '%s\n' "$out")
+lacks "and the hold never replaces its claimant with the requester" 'issueUpdate' "$LOG"
+gate FF-2 Backlog backlog me@example.com; prop FF-2 ask-filer
+out=$(cd "$R" && run zsh "$HERE/triage-apply.sh" --out "$A" --disposition ask-filer --ids FF-2 --due 2999-01-01 --dry-run 2>&1)
+lacks "an issue assigned to the viewer is not a claim" 'skip FF-2' <(printf '%s\n' "$out")
+rm -f "$A/triage-proposals/FF-2.json"
+prop GG-1 keep; gate GG-1 Canceled canceled -; prop GG-2 keep; echo '{"data":{"issue":null}}' > "$FIX/gate-GG-2.json"; rm -rf "$FIX/comments"
+out=$(run zsh "$HERE/triage-apply-markers.sh" --out "$A" --ids GG-1,GG-2 2>&1)
+has "the marker pass skips an issue that left the pool" 'skip GG-1: now Canceled since the scan' <(printf '%s\n' "$out")
+ckeq "posts nothing on it, and drops its proposal" no/no "$([ -d "$FIX/comments" ] && echo yes || echo no)/$([ -e "$A/triage-proposals/GG-1.json" ] && echo yes || echo no)"
+has "an issue it cannot re-read is skipped too" 'skip GG-2: could not re-read it' <(printf '%s\n' "$out")
+ckeq "and its proposal stays pending for the next pass" yes "$([ -s "$A/triage-proposals/GG-2.json" ] && echo yes || echo no)"
+has "the summary line counts what left the pool" 'markers posted=0 failed=1 left-the-pool=1' <(printf '%s\n' "$out")
+rm -f "$A/triage-proposals/GG-2.json"
 
 echo "== triage-requester-notify.sh: one message per requester, kept until delivered =="
 N="$ROOT/notify"; mkdir -p "$N" "$R/.claude"
