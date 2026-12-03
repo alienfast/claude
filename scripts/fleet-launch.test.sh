@@ -60,6 +60,8 @@ chmod +x "$BIN/linear-cli"
 mkdir -p "$WORK/home"
 export PATH="$BIN:$PATH"
 export FLEET_STAGGER_TIMEOUT=0
+# A checkout's own burn rate (its settings env) reaches every session it starts; the cap arms pin the default.
+unset FLEET_WEEKLY_BURN
 
 # ---- ~/.claude fixture: a bare origin, an upstream clone that pushes, and the clone the launch checks ----
 CL_ORIGIN="$WORK/claude-origin.git"
