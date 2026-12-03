@@ -921,6 +921,12 @@ ck "hung preflight exits 0"              "0" "$(FLEET_PREFLIGHT_TIMEOUT=1 run 1 
 ck "hung preflight bounded by the watchdog" "yes" "$([ $(( SECONDS - start )) -lt "$HANG" ] && echo yes || echo "no ($(( SECONDS - start ))s)")"
 ck_has "hung preflight is one WARN"      "WARN: .claude/fleet-preflight.sh did not finish in 1s" "$WORK/out"
 ck "hung preflight dispatched"           "1" "$(wc -l < "$WORK/dispatches" | tr -d ' ')"
+# A preflight that execs its hung command leaves the watchdog no child to stop. The unmatched pkill then ended the launch under errexit, and
+# so did the kill above whenever the script had exited by itself first, which is what made the arms above fail under load.
+pf_setup "exec sleep $HANG"
+ck "hung exec'd preflight exits 0"       "0" "$(FLEET_PREFLIGHT_TIMEOUT=1 run 1 10h)"
+ck_has "hung exec'd preflight is one WARN" "WARN: .claude/fleet-preflight.sh did not finish in 1s" "$WORK/out"
+ck "hung exec'd preflight dispatched"    "1" "$(wc -l < "$WORK/dispatches" | tr -d ' ')"
 
 # A script that leaves a file behind shows whether it ran at all.
 pf_setup "touch '$WORK/preflight-ran'"

@@ -116,8 +116,10 @@ fleet_project_preflight() {
     ticks=$(( ticks - 1 ))
   done
   if kill -0 "$pid" 2>/dev/null; then
-    pkill -TERM -P "$pid" 2>/dev/null
-    kill -TERM "$pid" 2>/dev/null
+    # Neither stop may fail the caller: pkill exits 1 when the script holds no child (it exec'd its command), and kill fails once a
+    # script whose child was just stopped has exited by itself, which under load is the usual order.
+    pkill -TERM -P "$pid" 2>/dev/null || true
+    kill -TERM "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
     rc=timeout
   else
