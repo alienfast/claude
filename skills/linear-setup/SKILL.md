@@ -143,6 +143,9 @@ retire from, and the export after it retires whatever the hand edit added that B
   difference, not API normalization. The one exception: Linear stamps a `timezone` (the API user's) onto a
   relative-date comparator such as `createdAt gte -P1D` written through the API, which a UI-made view on BF lacks; the
   check ignores a `timezone` the model does not name.
+- **A state's position is checked as its order within its type, never as a number.** Linear can renumber positions on an
+  API write (a model's `2.5` and `3` read back as `0` and `1000`), so a team in the model's order is converged whatever its
+  numbers; a type whose order differs gets every one of its states re-sent with the model's position.
 - **This is provisioning, not migration.** It never moves issues, deletes a state or a label, or touches members,
   cycles, or templates; its one deletion is a retired view. A team that already has issues in `Todo` needs the `rename`, not a new `Planned`.
 - **Tests**: `scripts/linear-setup.test.sh` runs the script against a stateful `linear-cli` shim and is wired into

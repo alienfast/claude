@@ -34,6 +34,18 @@ $model[0] as $m | . as $t |
   else [] end ) as $team_triage |
 
 # ---- states: match by case-insensitive name ----
+# Linear can renumber state positions on an API write (measured 2026-12-03: Ready for Release sent 2.5 beside Done at 3
+# read back as 0 and 1000, and re-sending both read back the same), so a position is never compared as a number. What Linear
+# displays is the order within a type, compared here among the states both sides carry; when a type's order differs,
+# every paired state of that type is sent its model position, so one pass sets the whole order instead of placing one
+# state against numbers Linear has already rewritten. An update for other drift sends no position for the same reason.
+( [ $m.states[] | . as $s
+    | ([$t.team.states[] | select((.name | lc) == ($s.name | lc))] | first) as $cur
+    | select($cur != null and $cur.type == $s.type)
+    | {name: ($s.name | lc), type: $s.type, mpos: $s.position, tpos: $cur.position} ] ) as $paired |
+( [ $paired | group_by(.type)[]
+    | select((sort_by(.mpos, .name) | map(.name)) != (sort_by(.tpos, .name) | map(.name)))
+    | .[0].type ] ) as $reordered_types |
 ( [ $m.states[] | . as $s
     | ([$t.team.states[] | select((.name | lc) == ($s.name | lc))] | first) as $cur
     | if $cur == null then
@@ -45,10 +57,11 @@ $model[0] as $m | . as $t |
       else
         ( [ (if ($cur.color | normcolor) != ($s.color | normcolor) then "color" else empty end),
             (if ($cur.description | norm) != ($s.description | norm) then "description" else empty end),
-            (if $cur.position != $s.position then "position" else empty end) ] ) as $drift
+            (if any($reordered_types[]; . == $s.type) then "position" else empty end) ] ) as $drift
         | if ($drift | length) > 0 then
             {kind: "state", op: "update", id: $cur.id, name: $s.name, required: ($s.required // false), detail: ($drift | join(",")),
-             input: {color: $s.color, description: ($s.description // ""), position: $s.position}}
+             input: ({color: $s.color, description: ($s.description // "")}
+                     + (if any($drift[]; . == "position") then {position: $s.position} else {} end))}
           else {kind: "state", op: "ok", name: $s.name, required: ($s.required // false)} end
       end ] ) as $states |
 ( [ $t.team.states[] | . as $cur

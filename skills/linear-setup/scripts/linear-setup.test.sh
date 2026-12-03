@@ -7,7 +7,8 @@
 # its exit code, dry-run emitting nothing, apply's phase order (triage → states → default state → labels → views →
 # favorites) with ${TEAM_ID}/${TEAM_NAME} substituted, a team-scoped view moved to the workspace level, view retirement
 # (export carrying it forward from the same source's previous model, apply deleting only a shared retired view), conflicts
-# surviving apply until fixed in the fixture, rename, the disabled-account hint, and the unknown-team abort. HOME is an
+# surviving apply until fixed in the fixture, state position compared as order within a type, rename, the disabled-account
+# hint, and the unknown-team abort. HOME is an
 # empty dir so the script's cargo-bin PATH prepend cannot resurrect the real CLI.
 set -uo pipefail
 
@@ -374,6 +375,44 @@ ck "T11 the stored filter carries the stamp" '"America/Chicago"' "$(jq -c '.data
 jq '(.data.customViews.nodes[] | select(.name=="Ops: Recent") | .filterData.and[1].createdAt.gte) = "-P2D"' "$LINEAR_SHIM_FIX/tgt3/views.json" > "$WORK/v.tmp" && mv "$WORK/v.tmp" "$LINEAR_SHIM_FIX/tgt3/views.json"
 rc=$(run "$WORK/t11b.out" check --team TT --profile tgt3 --model "$MODEL_TZ"); ck "T11b a real change beside the stamp is drift" 1 "$rc"
 ck_re  "T11b names filterData" 'VIEW +update +  Ops: Recent +— filterData$' "$WORK/t11b.out"
+
+# T12 Linear renumbers state positions, so position is order within a type: renumbered positions in the model's order are
+# not drift, a flipped order is and converges in one apply, and an update for other drift sends no position
+MODEL_ST="$WORK/model-states.json"
+jq '.labels = [] | .views = [] | .retired.views = []' "$MODEL" > "$MODEL_ST"
+mkdir -p "$LINEAR_SHIM_FIX/tgt4"
+cat > "$LINEAR_SHIM_FIX/tgt4/team.json" <<JSON
+{"data":{"organization":{"name":"Acme","urlKey":"acme"},"viewer":{"name":"k","email":"k@acme.com"},"teams":{"nodes":[{"id":"$TGT_TID","key":"TT","name":"Ops","triageEnabled":true,
+ "defaultIssueState":{"id":"r-backlog","name":"Backlog"},"states":{"nodes":[
+ {"id":"r-triage","name":"Triage","type":"triage","color":"#FC7840","position":0,"description":"Issue needs to be triaged"},
+ {"id":"r-backlog","name":"Backlog","type":"backlog","color":"#bec2c8","position":0,"description":null},
+ {"id":"r-planned","name":"Planned","type":"unstarted","color":"#e2e2e2","position":0,"description":null},
+ {"id":"r-inprog","name":"In Progress","type":"started","color":"#f2c94c","position":0,"description":null},
+ {"id":"r-rfr","name":"Ready for Release","type":"completed","color":"#4cb782","position":0,"description":"Merged"},
+ {"id":"r-done","name":"Done","type":"completed","color":"#5e6ad2","position":1000,"description":null}]}}]}}}
+JSON
+echo '{"data":{"issueLabels":{"nodes":[]}}}' > "$LINEAR_SHIM_FIX/tgt4/labels.json"
+echo '{"data":{"customViews":{"nodes":[]}}}' > "$LINEAR_SHIM_FIX/tgt4/views.json"
+echo '{"data":{"favorites":{"nodes":[]}}}' > "$LINEAR_SHIM_FIX/tgt4/favorites.json"
+set_states() { jq "$1" "$LINEAR_SHIM_FIX/tgt4/team.json" > "$WORK/s.tmp" && mv "$WORK/s.tmp" "$LINEAR_SHIM_FIX/tgt4/team.json"; }
+r_updates() { grep '^workflowStateUpdate' "$LINEAR_SHIM_LOG" | awk -F'\t' -v id="$1" '$2 == id'; }
+rc=$(run "$WORK/t12.out" check --team TT --profile tgt4 --model "$MODEL_ST"); ck "T12 renumbered positions in the model's order converge" 0 "$rc"
+ck_re  "T12 Ready for Release ok at a renumbered position" 'STATE +ok +\* Ready for Release$' "$WORK/t12.out"
+ck_re  "T12 Done ok at a renumbered position" 'STATE +ok +\* Done$' "$WORK/t12.out"
+set_states '.data.teams.nodes[0].states.nodes |= map(if .name == "Ready for Release" then .position = 1000 elif .name == "Done" then .position = 0 else . end)'
+rc=$(run "$WORK/t12b.out" check --team TT --profile tgt4 --model "$MODEL_ST"); ck "T12b a flipped order is drift" 1 "$rc"
+ck_re  "T12b Ready for Release flagged" 'STATE +update +\* Ready for Release +— position$' "$WORK/t12b.out"
+ck_re  "T12b Done flagged with it" 'STATE +update +\* Done +— position$' "$WORK/t12b.out"
+ck_re  "T12b another type is untouched" 'STATE +ok +\* In Progress$' "$WORK/t12b.out"
+rc=$(run "$WORK/t12c.out" apply --team TT --profile tgt4 --model "$MODEL_ST"); ck "T12c apply restores the order in one pass" 0 "$rc"
+ck "T12c Ready for Release sent its model position" 1 "$(r_updates r-rfr | grep -c '"position":2.5')"
+ck "T12c Done sent its model position" 1 "$(r_updates r-done | grep -c '"position":3')"
+ck "T12c only the reordered type is written" 2 "$(grep '^workflowStateUpdate' "$LINEAR_SHIM_LOG" | cut -f2 | grep -c '^r-')"
+set_states '.data.teams.nodes[0].states.nodes |= map(if .name == "Ready for Release" then .position = 0 elif .name == "Done" then .position = 1000 | .color = "#000000" else . end)'
+rc=$(run "$WORK/t12d.out" apply --team TT --profile tgt4 --model "$MODEL_ST"); ck "T12d a color drift on a renumbered state converges" 0 "$rc"
+ck_re  "T12d planned as color only" 'STATE +update +\* Done +— color$' "$WORK/t12d.out"
+ck "T12d the color update sends no position" 0 "$(r_updates r-done | tail -1 | grep -c position)"
+ck "T12d the renumbered position is left alone" 1000 "$(jq '.data.teams.nodes[0].states.nodes[] | select(.name == "Done") | .position' "$LINEAR_SHIM_FIX/tgt4/team.json")"
 
 echo "linear-setup.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
