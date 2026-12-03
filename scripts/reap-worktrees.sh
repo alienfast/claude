@@ -89,7 +89,9 @@
 #     `released` is what covers the interim — /auto's documented walk-away paths call wt-disown.sh.
 #     Reaping on `released` deliberately includes /auto's stall/park worktrees, whose issues are still
 #     resumable: a zero-commit CLEAN worktree holds nothing, so deletion is lossless by construction —
-#     a later resume re-forks an identical worktree in seconds. The same bound caps the `dead` verdict's
+#     the issue's next start re-forks an identical worktree in seconds: a park, and an empty orphan /auto's
+#     sweep returns, sit in Planned for the ranking; a stall stays In Progress, which no unattended path
+#     offers, until a typed /auto <ID> or /start resumes it. The same bound caps the `dead` verdict's
 #     inherited risk: its evidence quality is wt-identity.sh's harness recognition (a comm allowlist), so
 #     a live session whose harness comm falls outside that allowlist — a nonstandard wrapper binary, or a
 #     misconfigured CLAUDE_HARNESS_PID pointing at one — can read as dead, and lose only an empty,

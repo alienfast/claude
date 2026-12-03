@@ -101,7 +101,10 @@ accounts, which the cap line's closing `Logins:` sentence also says.
 
 Surface the script's output: the `Concurrency cap:` line with its reason, the `Concurrency:` line when other fleets or
 carried sessions are running, the deadline (if any), the `Kept un-retro'd fleet(s)` / `Expired retro'd fleet(s)` lines,
-each `WARN:` line the project's preflight printed (each names its own fix), each `WARN: cswap login …` line with the
+each `WARN:` line the project's preflight printed (each names its own fix), each `WARN: worktree … is owned by
+session …` line with its `claude stop` command — offer the stop, never run it unasked: whether that session is
+finished is the operator's call, and stopping it is the first step of `skills/auto/references/launch-prereqs.md`
+§ Recovering a halted deep session — each `WARN: cswap login …` line with the
 fix line that follows them, each dispatch line, each claim-landed/timeout
 line, and the closing `claude agents` pointer. A claim-wait timeout is a WARN, not a failure — the session may be in
 preflight, resuming a dead worktree, or the pool may have drained mid-launch.

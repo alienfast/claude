@@ -937,6 +937,58 @@ rm -rf "$REPO/.claude"
 rm -f "$REPO"/tmp/fleet-deadline*.json
 echo '[]' > "$WORK/agents.json"
 
+# ---- a worktree held by a session the registry shows as `blocked` with no process ----
+# 2026-11-20: three sessions died on the weekly limit and stayed listed as `blocked` with neither `status` nor `pid` (the row
+# shape below is a redacted `claude agents --json` row). Their job states were non-terminal and stale, so wt-owner.sh read each
+# worktree `unknown`, which no /auto session resumes, and the relaunched fleet held on them until a human ran `claude stop`.
+# The launch names the worktree and the command, and stops nothing itself.
+unset CLAUDE_JOB_DIR
+echo '.claude/' >> "$REPO/.git/info/exclude"
+STALL_OWNER=ab000071-0000-4000-8000-000000000000
+STALL_WT="$REPO/.claude/worktrees/zz-1"
+git -C "$REPO" worktree add -q "$STALL_WT" -b zz-1
+mkdir -p "$REPO/.claude/worktree-identity" "$WORK/home/.claude/jobs/$STALL_OWNER"
+BASE_SHA=$(git -C "$REPO" rev-parse HEAD)
+cat > "$REPO/.claude/worktree-identity/wt-identity-zz-1.env" <<EOF
+WT_IDENTITY_VERSION=1
+WT_IDENTITY_ISSUE=ZZ-1
+WT_IDENTITY_BRANCH=zz-1
+WT_IDENTITY_SOURCE_BRANCH=main
+WT_IDENTITY_BASELINE_SHA=$BASE_SHA
+WT_IDENTITY_HEAD_SHA=$BASE_SHA
+WT_IDENTITY_STAMPED_AT=1795000000
+WT_IDENTITY_WT_DIR=$STALL_WT
+WT_IDENTITY_OWNER=$STALL_OWNER
+EOF
+set_job_state() { echo "{\"state\":\"$1\"}" > "$WORK/home/.claude/jobs/$STALL_OWNER/state.json"; touch -t 202001010000 "$WORK/home/.claude/jobs/$STALL_OWNER/state.json"; }
+set_job_state blocked
+probe_of() { HOME="$WORK/home" "$(dirname "$SCRIPT")/wt-owner.sh" "$STALL_WT" 2>/dev/null | sed -n 's/^OWNER_ALIVE=//p'; }
+ck "stall fixture: a stale non-terminal job state reads unknown" "unknown" "$(probe_of)"
+LIVE_ROW='{"id":"ab000001","kind":"background","sessionId":"ab000001-0000-4000-8000-000000000000","state":"working","status":"busy","pid":11}'
+BLOCKED_ROW='{"id":"ab000071","kind":"background","startedAt":1787098616840,"sessionId":"ab000071-0000-4000-8000-000000000000","state":"blocked"}'
+: > "$WORK/dispatches"
+echo "[$LIVE_ROW,$BLOCKED_ROW]" > "$WORK/agents.json"
+ck "stalled owner: launch exits 0" "0" "$(run 1)"
+ck_has "stalled owner: names the worktree and its owner" "WARN: worktree $(cd "$REPO" && pwd -P)/.claude/worktrees/zz-1 is owned by session ab000071, which claude agents lists as blocked" "$WORK/out"
+ck_has "stalled owner: names the command" "WARN: to release them: claude stop ab000071" "$WORK/out"
+ck "stalled owner: the launch still dispatched, and only dispatched" "1" "$(wc -l < "$WORK/dispatches" | tr -d ' ')"
+ck_lacks "stalled owner: nothing is stopped" "stop" "$WORK/dispatches"
+echo "[$LIVE_ROW,${BLOCKED_ROW%\}},\"status\":\"idle\",\"pid\":12}]" > "$WORK/agents.json"
+ck "owner carrying status and pid: launch exits 0" "0" "$(run 1)"
+ck_lacks "owner carrying status and pid: no warning" "WARN: worktree" "$WORK/out"
+echo "[$BLOCKED_ROW]" > "$WORK/agents.json"
+ck "no row carries status: launch exits 0" "0" "$(run 1)"
+ck_lacks "no row carries status: no warning" "WARN: worktree" "$WORK/out"
+echo 'unavailable' > "$WORK/agents.json"
+ck "registry unavailable: launch exits 0" "0" "$(run 1)"
+ck_lacks "registry unavailable: no warning" "WARN: worktree" "$WORK/out"
+echo "[$LIVE_ROW,$BLOCKED_ROW]" > "$WORK/agents.json"
+set_job_state stopped
+ck "owner whose job state is terminal reads dead" "dead" "$(probe_of)"
+ck "terminal job state: launch exits 0" "0" "$(run 1)"
+ck_lacks "terminal job state: no warning, the worktree is resumable" "WARN: worktree" "$WORK/out"
+git -C "$REPO" worktree remove --force "$STALL_WT"
+
 # ---- a checkout with many worktrees: the main-checkout lookup reads the whole listing. git lists worktrees with work
 # between rows, so a consumer that exited at the first row left it to die of SIGPIPE, and under pipefail and errexit the
 # launch ended on that assignment with nothing said. ----

@@ -19,10 +19,16 @@
 # every `related` edge that leaves the graph, are reported as the boundary for /epic-prep's
 # human review instead.
 #
-# Walk: children are followed through terminal parents too (a Done parent can still hold open
-# children); blockers are followed only from non-terminal nodes (a shipped blocker gates
-# nothing, so its own chain is irrelevant). Terminal is state TYPE completed/canceled/duplicate
-# or a state NAME in the set next-candidates.sh resolves blockers on — both, because BF's
+# Walk, in two phases, so membership never depends on discovery order. Phase 1 is the epic's whole
+# parent tree: children are followed through terminal parents too (a Done parent can still hold
+# open children). Phase 2 adds the transitive blockers of every non-terminal node found. They are
+# followed only from non-terminal nodes (a shipped blocker gates nothing, so its own chain is
+# irrelevant) and never into a blocker's children (a blocker outside the tree may belong to
+# another epic or none). A single pass where the first sighting wins could not hold this: a deep
+# descendant that also blocks the root, or a shallower member, was met as a blocker first and its
+# subtree was dropped — in 2026-11 an epic's walk missed two certified members and two review
+# filings that way, until they were hand-wired onto the root. Terminal is state TYPE
+# completed/canceled/duplicate or a state NAME in the set next-candidates.sh resolves blockers on — both, because BF's
 # "Ready for Release" is type `completed` while "In Review" is type `started` and terminal by
 # name only. Boundary nodes are fetched (never expanded) so terminal ones can be dropped from
 # the report — a Done dependent is noise to a reviewer.
@@ -31,9 +37,9 @@
 #          terminal[{identifier,title,state,state_type,team,kind}], teams[], edges[{from,to,type}],
 #          boundary:{dependents_outside[{identifier,title,state,state_type,team,blocked_by[]}],
 #                    related_outside[{identifier,title,state,state_type,team,related_to[]}]}}
-# `kind` is how the node was first reached: root | descendant | blocker. Members are in
-# discovery order (root first). `edges` are member-to-member only; `related` edges are
-# de-duplicated across their two storage directions.
+# `kind` is `descendant` for any node in the epic's parent tree, however else the walk also reaches
+# it, `root` for the epic, and `blocker` for the rest. Members are in discovery order (root first).
+# `edges` are member-to-member only; `related` edges are de-duplicated across their two storage directions.
 #
 # Fail closed: a graph is printed whole or not at all — one unreadable node exits 2 with nothing
 # on stdout, because a partial membership silently narrows a fleet's scope. A walked node whose
@@ -57,7 +63,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --ids) ids_only=1 ;;
     --any-root) any_root=1 ;;
-    -h|--help) sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,52p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "ERROR: unknown flag '$1'" >&2; exit 1 ;;
     *)
       if [ -n "$root" ]; then echo "ERROR: exactly one epic id expected (got '$root' and '$1')" >&2; exit 1; fi
@@ -105,6 +111,8 @@ Q='query($id:String!){issue(id:$id){identifier title state{name type} team{key} 
 # fatal depends on how the node was reached, which check_fetched knows.
 fetch_node() {
   local id="$1" out attempt paged
+  # Phase 2 re-offers every node phase 1 fetched; the node file is the proof it was read whole.
+  [ -e "$tmpdir/n.$id.json" ] && return 0
   for attempt in 1 2 3; do
     out=$(linear-cli api query -q -o json -v id="$id" "$Q" 2>/dev/null) || true
     if printf '%s' "$out" | grep -q 'Entity not found'; then
@@ -192,38 +200,46 @@ enqueue() {
 
 # ---------- the walk ----------
 
+# walk <phase> — BFS over $tmpdir/level. Phase 1 follows children only, so every descendant is seen (and kinded) before any blocker is
+# enqueued; phase 2 follows blockers of non-terminal nodes only, never children, so a blocker outside the tree does not pull its subtree in.
+walk() {
+  local phase="$1" id kind n c b
+  while [ -s "$tmpdir/level" ]; do
+    if [ "$seen_count" -gt "$MAX_NODES" ]; then
+      echo "ERROR: the graph under $root exceeds $MAX_NODES nodes — not a fleet scope" >&2
+      exit 1
+    fi
+    fetch_level
+    cp "$tmpdir/level" "$tmpdir/level.done"
+    : > "$tmpdir/level"
+    while IFS=$'\t' read -r id kind; do
+      [ -n "$id" ] || continue
+      check_fetched "$id" "$kind"
+      n="$tmpdir/n.$id.json"
+      if [ "$phase" -eq 1 ]; then
+        if [ "$kind" = "root" ] && [ "$any_root" -eq 0 ]; then
+          if [ "$(jq -r 'any(.labels[]; ascii_downcase == "epic")' "$n")" != "true" ]; then
+            echo "ERROR: $root does not carry the 'epic' label — not an epic (pass --any-root to walk it anyway)" >&2
+            exit 1
+          fi
+        fi
+        while IFS= read -r c; do [ -n "$c" ] && enqueue "$c" descendant; done < <(jq -r '.children[]' "$n")
+      elif [ "$(jq -r '.terminal' "$n")" != "true" ]; then
+        while IFS= read -r b; do [ -n "$b" ] && enqueue "$b" blocker; done < <(jq -r '.blockers[]' "$n")
+      fi
+    done < "$tmpdir/level.done"
+  done
+}
+
 : > "$tmpdir/seen"
 : > "$tmpdir/kinds"
 : > "$tmpdir/level"
 seen_count=0
 enqueue "$root" root
-while [ -s "$tmpdir/level" ]; do
-  if [ "$seen_count" -gt "$MAX_NODES" ]; then
-    echo "ERROR: the graph under $root exceeds $MAX_NODES nodes — not a fleet scope" >&2
-    exit 1
-  fi
-  fetch_level
-  cp "$tmpdir/level" "$tmpdir/level.done"
-  : > "$tmpdir/level"
-  while IFS=$'\t' read -r id kind; do
-    [ -n "$id" ] || continue
-    check_fetched "$id" "$kind"
-    n="$tmpdir/n.$id.json"
-    if [ "$kind" = "root" ] && [ "$any_root" -eq 0 ]; then
-      if [ "$(jq -r 'any(.labels[]; ascii_downcase == "epic")' "$n")" != "true" ]; then
-        echo "ERROR: $root does not carry the 'epic' label — not an epic (pass --any-root to walk it anyway)" >&2
-        exit 1
-      fi
-    fi
-    case "$kind" in
-      root|descendant)
-        while IFS= read -r c; do [ -n "$c" ] && enqueue "$c" descendant; done < <(jq -r '.children[]' "$n") ;;
-    esac
-    if [ "$(jq -r '.terminal' "$n")" != "true" ]; then
-      while IFS= read -r b; do [ -n "$b" ] && enqueue "$b" blocker; done < <(jq -r '.blockers[]' "$n")
-    fi
-  done < "$tmpdir/level.done"
-done
+walk 1
+# Phase 2 starts from every node phase 1 saw, already fetched, so the blockers of a descendant are followed from it.
+cp "$tmpdir/kinds" "$tmpdir/level"
+walk 2
 
 # ---------- boundary: fetch the outside endpoints, never expand them ----------
 
