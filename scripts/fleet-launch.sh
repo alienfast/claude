@@ -794,8 +794,10 @@ wt_owner() { # <worktree name> → the identity sidecar's owner in short form; e
   printf '%s' "${o:0:8}"
 }
 
-# A worktree owned by a registry row of that shape reads `unknown` to wt-owner.sh (2026-11-20: three such worktrees held a relaunched
-# fleet for an hour), and no /auto session resumes `unknown`. Whether the session is finished is the operator's call, so this only names the stop.
+# A worktree owned by a row registry_stalled_state matches reads `unknown` to wt-owner.sh (2026-11-20: three such worktrees held a
+# relaunched fleet for an hour), and no /auto session resumes `unknown`. Whether the session is finished is the operator's call, so this
+# only names the stop. wt-owner.sh exits 2 on a directory git no longer registers as a worktree; the probe skips that one, because under
+# errexit and pipefail the exit would end the launch on the assignment, the marker already written.
 stalled_owners=""
 if [ -n "$agents_json" ]; then
   while IFS= read -r name; do
@@ -803,7 +805,7 @@ if [ -n "$agents_json" ]; then
     owner=$(wt_owner "$name")
     [ -n "$owner" ] || continue
     state=$(registry_stalled_state "$owner") || continue
-    probe=$("$script_dir/wt-owner.sh" "$wt_dir/$name" 2>/dev/null | sed -n 's/^OWNER_ALIVE=//p')
+    probe=$("$script_dir/wt-owner.sh" "$wt_dir/$name" 2>/dev/null | sed -n 's/^OWNER_ALIVE=//p') || continue
     [ "$probe" = "unknown" ] || continue
     echo "WARN: worktree $wt_dir/$name is owned by session $owner, which claude agents lists as $state with no process — its job state is non-terminal and stale, so no /auto session resumes it. If that session is finished, stop it: claude stop writes its terminal state, and a fleet session's next preflight resumes the worktree" >&2
     case " $stalled_owners " in *" $owner "*) ;; *) stalled_owners="$stalled_owners $owner" ;; esac

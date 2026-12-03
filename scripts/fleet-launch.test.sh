@@ -975,6 +975,15 @@ ck_has "stalled owner: names the worktree and its owner" "WARN: worktree $(cd "$
 ck_has "stalled owner: names the command" "WARN: to release them: claude stop ab000071" "$WORK/out"
 ck "stalled owner: the launch still dispatched, and only dispatched" "1" "$(wc -l < "$WORK/dispatches" | tr -d ' ')"
 ck_lacks "stalled owner: nothing is stopped" "stop" "$WORK/dispatches"
+# The same owner over a directory git no longer registers as a worktree (its admin dir is gone): wt-owner.sh exits 2 there, and under
+# errexit and pipefail the probe's assignment ended the launch with nothing said, after the marker was written and before any dispatch.
+cp "$STALL_WT/.git" "$WORK/stall-git.bak"
+echo "gitdir: $WORK/gone" > "$STALL_WT/.git"
+: > "$WORK/dispatches"
+ck "stalled owner, unreadable worktree: launch exits 0" "0" "$(run 1)"
+ck "stalled owner, unreadable worktree: the launch still dispatched" "1" "$(wc -l < "$WORK/dispatches" | tr -d ' ')"
+ck_lacks "stalled owner, unreadable worktree: no warning for a worktree the probe could not read" "WARN: worktree" "$WORK/out"
+cp "$WORK/stall-git.bak" "$STALL_WT/.git"
 echo "[$LIVE_ROW,${BLOCKED_ROW%\}},\"status\":\"idle\",\"pid\":12}]" > "$WORK/agents.json"
 ck "owner carrying status and pid: launch exits 0" "0" "$(run 1)"
 ck_lacks "owner carrying status and pid: no warning" "WARN: worktree" "$WORK/out"
