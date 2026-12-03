@@ -168,14 +168,26 @@ done
 # Empty when `claude agents` is unavailable, and then nothing is cleared.
 agents_json=$(claude agents --json 2>/dev/null || true)
 printf '%s' "$agents_json" | jq -e 'type == "array"' >/dev/null 2>&1 || agents_json=""
+registry_keyless_def='def keyless($cs): $cs and (has("status") | not) and (has("pid") | not);' # the row `claude stop` leaves behind
 registry_alive() { # <run key> — true when the registry lists it (by id, or the sessionId prefix) and not as ended
   [ -n "$agents_json" ] || return 1
-  printf '%s' "$agents_json" | jq -e --arg k "$1" '
+  printf '%s' "$agents_json" | jq -e --arg k "$1" "$registry_keyless_def"'
     any(.[]; has("status")) as $carries_status
     | map(select((.id // (.sessionId // "" | split("-")[0])) == $k))
     | map(select((((.state // "running") | IN("done","failed","stopped")) | not)
-                 and (($carries_status and (has("status") | not) and (has("pid") | not)) | not)))
+                 and (keyless($carries_status) | not)))
     | length > 0' >/dev/null 2>&1
+}
+# <run key> — prints the state of a row registry_alive reads as ended only by its missing keys, never by a terminal state: the
+# daemon still calls that session non-terminal, so nothing writes the terminal state its worktrees' owner probe needs.
+registry_stalled_state() {
+  [ -n "$agents_json" ] || return 1
+  printf '%s' "$agents_json" | jq -er --arg k "$1" "$registry_keyless_def"'
+    any(.[]; has("status")) as $carries_status
+    | map(select((.id // (.sessionId // "" | split("-")[0])) == $k
+                 and (((.state // "running") | IN("done","failed","stopped")) | not)
+                 and keyless($carries_status)))
+    | if length > 0 then .[0].state // "running" else empty end' 2>/dev/null
 }
 
 # sed reads the whole listing: a consumer that exits at the first line leaves git to die of SIGPIPE on a later worktree,
@@ -781,6 +793,23 @@ wt_owner() { # <worktree name> → the identity sidecar's owner in short form; e
   o=$(sed -n 's/^WT_IDENTITY_OWNER=//p' "$main_checkout/.claude/worktree-identity/wt-identity-$1.env" 2>/dev/null | head -1)
   printf '%s' "${o:0:8}"
 }
+
+# A worktree owned by a registry row of that shape reads `unknown` to wt-owner.sh (2026-11-20: three such worktrees held a relaunched
+# fleet for an hour), and no /auto session resumes `unknown`. Whether the session is finished is the operator's call, so this only names the stop.
+stalled_owners=""
+if [ -n "$agents_json" ]; then
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    owner=$(wt_owner "$name")
+    [ -n "$owner" ] || continue
+    state=$(registry_stalled_state "$owner") || continue
+    probe=$("$script_dir/wt-owner.sh" "$wt_dir/$name" 2>/dev/null | sed -n 's/^OWNER_ALIVE=//p')
+    [ "$probe" = "unknown" ] || continue
+    echo "WARN: worktree $wt_dir/$name is owned by session $owner, which claude agents lists as $state with no process — its job state is non-terminal and stale, so no /auto session resumes it. If that session is finished, stop it: claude stop writes its terminal state, and a fleet session's next preflight resumes the worktree" >&2
+    case " $stalled_owners " in *" $owner "*) ;; *) stalled_owners="$stalled_owners $owner" ;; esac
+  done < <(wt_names)
+  [ -z "$stalled_owners" ] || echo "WARN: to release them: claude stop$stalled_owners" >&2
+fi
 
 for (( i=1; i<=count; i++ )); do
   base=$(wt_names)

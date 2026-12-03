@@ -37,8 +37,11 @@ sees the prior merges) with no stacking.
     `start-wt-create.sh` fails closed on a foreign claim whose liveness stays `unknown`; the pid tier is the fallback
     for owners with no job dir (interactive sessions).
   - The `released` state closes the tail: Step 4's failure rows and Step 1's flagging release the stamp
-    (`wt-disown.sh`) when they label, so a `stalled` issue is immediately resumable by any session even while the
-    shared harness process lives on.
+    (`wt-disown.sh`) when they label, so a `stalled` issue whose worktree holds work is immediately resumable by any
+    session even while the shared harness process lives on. An empty one is not: the reaper deletes a released
+    zero-commit clean worktree, after which no sweep lists it and no ranking offers an In Progress issue. So Step 1
+    returns an empty orphan to `Planned` instead of flagging it, and a Step 4 stall on an empty worktree waits for a
+    typed `/auto <ID>` or `/start` (`/fleet-status` lists it under `stalled`).
 - **Run state is per-session** (`tmp/auto-state-<runKey>.json`): the lists and the circuit breaker are scoped to one
   session's run. Parallel runs have independent breakers — systemic breakage can cost up to 2× the failed attempts
   before both trip, which is accepted.

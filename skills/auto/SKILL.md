@@ -199,11 +199,23 @@ Two checks, in order:
      → this session's own in-flight iteration: skip. `unknown` → never resume (a live owner cannot be ruled out);
      leave it parked and name it in the summary sentence for a human (`/full wt <ISSUE-ID>`).
 
-   Resume at most one per iteration. **Flag the rest:** every further dead-owner candidate gets the `stalled` label
-   (`~/.claude/scripts/linear-add-label.sh <ISSUE-ID> stalled`, best-effort, idempotent), then its stamp released
-   (`~/.claude/scripts/wt-disown.sh <worktree-abs-path>`; no `--force` on a provably dead owner). Label before disown —
-   a disown failure still leaves a labeled issue a human can force-release. Never label an `alive` or `unknown` owner's
-   issue: downstream reads `stalled` as "ownership was released" (`/start` offers a force-takeover on it).
+   Resume at most one per iteration. **Return or flag the rest.** A further dead-owner candidate whose worktree holds
+   nothing — `git -C <wt> status --porcelain` empty and `git -C <wt> rev-list --count <baseline>..HEAD` reading 0
+   against its recorded baseline (`git -C <wt> config --worktree --get start.baseline-sha`; no recorded baseline counts
+   as holding work) — goes back to the pool: move it to `Planned` and unassign it
+   (`~/.claude/scripts/linear-set-state.sh Planned <ISSUE-ID>`, then `linear-cli issues assign <ISSUE-ID>` with no
+   user), remove a `stalled` label it carries (`~/.claude/scripts/linear-remove-label.sh <ISSUE-ID> stalled`), then
+   release its stamp (`~/.claude/scripts/wt-disown.sh <worktree-abs-path>`). A failed move leaves the stamp alone and
+   names the issue in the summary sentence, so the next sweep retries it. Flagging an empty one strands it: the reaper
+   deletes a released, clean, zero-commit worktree once it has sat idle past its grace (an hour by default), this sweep
+   lists worktrees, the ranking offers no In Progress issue, and an epic scope's drain does not count a `stalled`
+   member as in flight (2026-11-20: released 15:24Z, reaped 15:31Z, still In Progress when the epic drained). Every
+   further candidate holding work gets the `stalled` label (`~/.claude/scripts/linear-add-label.sh <ISSUE-ID> stalled`,
+   best-effort, idempotent), then its stamp released (`wt-disown.sh`; no `--force` on a provably dead owner); the
+   reaper keeps a dirty or unmerged worktree, so a later sweep finds it `released` and resumes it. Label before disown —
+   a disown failure still leaves a labeled issue a human can force-release. Never label or return an `alive` or
+   `unknown` owner's issue: downstream reads `stalled` as "ownership was released" (`/start` offers a force-takeover on
+   it).
 
 Clean tree and no resumable worktree → Step 2.
 

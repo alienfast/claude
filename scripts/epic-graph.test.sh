@@ -8,7 +8,10 @@
 # non-epic and missing-root refusals, the fail-closed exit on an unreadable node, the fail-closed
 # exit on a walked node whose connection runs past one page (and no refusal for a boundary node,
 # which is read for its title and state only), the page size and page marker in the node query,
-# and --ids.
+# and --ids. Membership never depends on discovery order: a grandchild that blocks the root (EP-80)
+# and a deep descendant that blocks an earlier sibling (EP-90) keep their subtrees and their
+# `descendant` kind, and a blocker outside the tree (EP-100) brings in its own blockers and never
+# its children.
 #
 # Isolation: linear-cli is a PATH shim dispatching on the `id=` variable and logging every fetch
 # and its arguments; HOME points at an empty dir so the script's cargo-bin PATH prepend cannot
@@ -80,6 +83,27 @@ node EP-71 "blocked child"    Planned unstarted EP '[]' EP-70 '[]' '[]' "[$(inv 
 node XT-70 "paged blocker"    Backlog backlog   XT '[]' null '[]' "[$(rel blocks EP-71)]" '[]'
 more_pages XT-70 inverseRelations
 
+# EP-80: a grandchild that blocks the epic (the root is queued its blocker in the same level as its children) and holds an open child.
+#   EP-80 → child EP-81 → child EP-82 (blocks EP-80) → child EP-83
+node EP-80 "epic blocked by a grandchild" Planned unstarted EP '[{"name":"epic"}]' null "$(kids EP-81)" '[]' "[$(inv blocks EP-82)]"
+node EP-81 "child"            Planned unstarted EP '[]' EP-80 "$(kids EP-82)" '[]' '[]'
+node EP-82 "grandchild blocking the root" Planned unstarted EP '[]' EP-81 "$(kids EP-83)" "[$(rel blocks EP-80)]" '[]'
+node EP-83 "great-grandchild" Backlog backlog   EP '[]' EP-82 '[]' '[]' '[]'
+# EP-90: a deep descendant that blocks a sibling processed earlier in the same level.
+#   EP-90 → children EP-91 (blocked by EP-95), EP-92 → child EP-95 (blocks EP-91) → child EP-96
+node EP-90 "epic with a late-met blocker" Planned unstarted EP '[{"name":"epic"}]' null "$(kids EP-91 EP-92)" '[]' '[]'
+node EP-91 "early sibling"    Planned unstarted EP '[]' EP-90 '[]' '[]' "[$(inv blocks EP-95)]"
+node EP-92 "late sibling"     Planned unstarted EP '[]' EP-90 "$(kids EP-95)" '[]' '[]'
+node EP-95 "deep blocker of a sibling" Planned unstarted EP '[]' EP-92 "$(kids EP-96)" "[$(rel blocks EP-91)]" '[]'
+node EP-96 "child of the deep blocker" Backlog backlog EP '[]' EP-95 '[]' '[]' '[]'
+# EP-100: a blocker outside the tree holds children of its own, and a blocker of its own — the blocker chain is followed, its children never (they may belong to another epic).
+#   EP-100 → child EP-101 (blocked by XT-100 → child XT-101; XT-100 blocked by XT-102)
+node EP-100 "epic with an outside blocker" Planned unstarted EP '[{"name":"epic"}]' null "$(kids EP-101)" '[]' '[]'
+node EP-101 "blocked child"   Planned unstarted EP '[]' EP-100 '[]' '[]' "[$(inv blocks XT-100)]"
+node XT-100 "outside blocker with children" Backlog backlog XT '[]' null "$(kids XT-101)" "[$(rel blocks EP-101)]" "[$(inv blocks XT-102)]"
+node XT-101 "child of an outside blocker" Backlog backlog XT '[]' XT-100 '[]' '[]' '[]'
+node XT-102 "blocker of the blocker" Backlog backlog XT '[]' null '[]' "[$(rel blocks XT-100)]" '[]'
+
 cat > "$WORK/bin/linear-cli" <<EOF
 #!/bin/bash
 FIX="$FIX"
@@ -115,7 +139,7 @@ rc=$(run "$OUT" EP-1)
 ck "EP-1: exit"                 "0" "$rc"
 ck "EP-1: root"                 '"EP-1"' "$(j "$OUT" '.root')"
 ck "EP-1: members in discovery order, non-terminal only" '["EP-1","EP-2","EP-4","EP-5","EP-6","XT-7"]' "$(j "$OUT" '[.members[].identifier]')"
-ck "EP-1: kinds (first sighting wins — EP-4 is a descendant, not a blocker)" '["root","descendant","descendant","descendant","descendant","blocker"]' "$(j "$OUT" '[.members[].kind]')"
+ck "EP-1: kinds (EP-4 blocks the root and is a descendant, not a blocker)" '["root","descendant","descendant","descendant","descendant","blocker"]' "$(j "$OUT" '[.members[].kind]')"
 ck "EP-1: terminal nodes met on the walk" '["EP-3","XT-8"]' "$(j "$OUT" '[.terminal[].identifier]')"
 ck "EP-1: terminal by TYPE and by NAME both recognized" '["completed","completed"]' "$(j "$OUT" '[.terminal[].state_type]')"
 ck "EP-1: teams from members, cross-team included" '["EP","XT"]' "$(j "$OUT" '.teams')"
@@ -185,6 +209,29 @@ OUT10="$WORK/busy.json"
 rc=$(run "$OUT10" EP-60)
 ck "paged boundary node: exit 0 (read for its title and state only)" "0" "$rc"
 ck "paged boundary node: still in the boundary report" '["OT-60"]' "$(j "$OUT10" '[.boundary.dependents_outside[].identifier]')"
+
+# ---- membership is parentage, so it never depends on the order the walk meets a node ----
+# A grandchild met first as the root's blocker is still a descendant, and the child under it is a member.
+OUT11="$WORK/blocksroot.json"
+rc=$(run "$OUT11" EP-80)
+ck "descendant that blocks the root: exit" "0" "$rc"
+ck "descendant that blocks the root: its child is a member" '["EP-80","EP-81","EP-82","EP-83"]' "$(j "$OUT11" '[.members[].identifier]')"
+ck "descendant that blocks the root: kind is descendant, not blocker" '["root","descendant","descendant","descendant"]' "$(j "$OUT11" '[.members[].kind]')"
+ck "descendant that blocks the root: every node fetched exactly once" "" "$(sort "$WORK/fetch.log" | uniq -d)"
+# The same, when the blocked member is a sibling that the level processes before the one holding the blocker.
+OUT12="$WORK/blockssibling.json"
+rc=$(run "$OUT12" EP-90)
+ck "descendant that blocks an earlier sibling: exit" "0" "$rc"
+ck "descendant that blocks an earlier sibling: its child is a member" '["EP-90","EP-91","EP-92","EP-95","EP-96"]' "$(j "$OUT12" '[.members[].identifier]')"
+ck "descendant that blocks an earlier sibling: kind is descendant, not blocker" '["root","descendant","descendant","descendant","descendant"]' "$(j "$OUT12" '[.members[].kind]')"
+ck "descendant that blocks an earlier sibling: every node fetched exactly once" "" "$(sort "$WORK/fetch.log" | uniq -d)"
+# A blocker outside the tree: its own blockers are members, its children are not (and are never fetched).
+OUT13="$WORK/outsideblocker.json"
+rc=$(run "$OUT13" EP-100)
+ck "outside blocker with children: exit" "0" "$rc"
+ck "outside blocker with children: blocker chain followed, children not members" '["EP-100","EP-101","XT-100","XT-102"]' "$(j "$OUT13" '[.members[].identifier]')"
+ck "outside blocker with children: kinds" '["root","descendant","blocker","blocker"]' "$(j "$OUT13" '[.members[].kind]')"
+ck_lacks "outside blocker with children: its child is never fetched (XT-101)" "XT-101" "$WORK/fetch.log"
 
 OUT7="$WORK/badid.json"
 rc=$(run "$OUT7" foo)
