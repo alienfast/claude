@@ -43,6 +43,11 @@ edit reads as a complete, self-contained config change with its evidence in the 
 sentences, half-applied renames, or references to work not present. **When in doubt, defer the file**: adjudicate
 nothing you can't read as finished, leave it untouched, and name it in the report.
 
+A `settings.json` whose `model` is anything but `opus` is never a proposal, and that line never ships with the file's
+other changes. The harness writes a session's `/model` choice into the key, and `opus` is the shared default by keeper
+ruling (2026-12-03): reject it without asking, leave the file as it is, and name it in the report (2026-11-11: a run
+accepted `fable` on the precedent of earlier harness writes, and it was removed by hand the same day).
+
 **Linear**: the `keeper` label is workspace-level (linear gotcha #7), so sweep all teams with the raw hatch —
 `issues list` is team-scoped and `search issues` can't filter by label:
 
