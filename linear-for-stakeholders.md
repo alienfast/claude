@@ -14,7 +14,7 @@ Linear is not a status report the agents write to — it is the **control plane*
 - **Ranking is mechanical**, computed fresh on every pick from labels, workflow state, priority, issue relations, and the assignee. Prose in a description or a comment never affects *when* something is worked — only *what* gets built once it is picked.
 - **Your levers, strongest first:** `Planned` vs `Backlog` → `Urgent` priority → `security`/`bug` labels → `High` priority. Stage comes first: everything in Planned is worked before anything in Backlog, an `Urgent` Backlog issue included, so stage is the main thing deciding when something happens (see [the tiebreaks](#the-tiebreaks--this-is-the-real-ranking)).
 - **An issue assigned to you with `needs requester` is waiting on your answer, and it has a deadline.** Reply in a comment by the due date or the request is canceled (see [When triage asks you a question](#when-triage-asks-you-a-question)).
-- **To see a human-readable board**, open the saved view **Not Specified** for your team, or filter the label `specified` and invert the filter to *does not include*. The technical work the agents generate for themselves disappears and your product backlog is left.
+- **To see a human-readable board**, filter your team's board on the label `specified` and invert the filter to *does not include* (save it as a view to keep it). The technical work the agents generate for themselves disappears and your product backlog is left.
 - **Do not rename or delete these labels:** `specified`, `needs decision`, `needs requester`, `human`, `solo`, `hold`, `deploy-gated`, `simple`, `reflection`, `keeper`, `epic`, `security`, `bug`, `sentry`, `dependencies`, `stalled`. They are load-bearing — the automation matches on the exact names.
 
 ## What the agents actually read
@@ -60,7 +60,7 @@ The fleet generates a lot of technical issues for itself. To get the product vie
 3. Click the filter chip and switch it from *includes* to *does not include*.
 4. Save it as a view if you want it to stick.
 
-A team set up with `/linear-setup` already has this saved as **Not Specified**, next to a saved view for each filter below.
+A team set up with `/linear-setup` has saved views for most of the filters below, each named after the team: **Needs Requester** and **Human** are two, and **Needs Spec** is the `needs decision` filter.
 
 Four other filters worth keeping around:
 
