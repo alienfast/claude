@@ -312,7 +312,7 @@ cmd_apply() {
   lc cache clear >/dev/null 2>&1 || true
   echo "result:"; snap=$(fetch_snapshot); actions=$(plan "$snap"); print_plan "$actions"
   if summary "$actions"; then echo "converged"; exit 0; fi
-  echo "not converged — see conflicts above"; exit 1
+  echo "not converged — the rows above that are not ok remain"; exit 1
 }
 
 cmd_rename() {

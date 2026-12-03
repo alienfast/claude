@@ -16,6 +16,15 @@ def sub_ph: gsub("\\$\\{TEAM_ID\\}"; $team_id) | gsub("\\$\\{TEAM_NAME\\}"; $tea
 def sub_json: tojson | sub_ph | fromjson;
 def sorted: walk(if type == "object" then to_entries | sort_by(.key) | from_entries else . end);
 def same_json(a; b): (a | sorted | tojson) == (b | sorted | tojson);
+# Linear stamps a `timezone` onto a relative-date comparator written through the API (measured 2026-12-03 on bfpnext:
+# `{"createdAt":{"gte":"-P1D"}}` read back with `"timezone":"America/Chicago"`; BF's UI-made copy has none), so a
+# `timezone` the model does not name at the same place is not drift — re-sending the filter would only be re-stamped.
+def drop_added_tz($m):
+  if type == "object" and ($m | type) == "object" then
+    with_entries(select(.key != "timezone" or ($m | has("timezone"))) | .key as $k | .value |= drop_added_tz($m[$k]))
+  elif type == "array" and ($m | type) == "array" then
+    [ range(0; length) as $i | .[$i] | drop_added_tz($m[$i]) ]
+  else . end;
 
 $model[0] as $m | . as $t |
 
@@ -86,7 +95,7 @@ def view_drift($cur; $v):
     (if ($cur.color | normcolor) != ($v.color | normcolor) then "color" else empty end),
     (if ($cur.shared // false) != true then "shared" else empty end),
     (if $cur.team != null then "scope" else empty end),
-    (if same_json($cur.filterData // {}; $v.filterData // {}) | not then "filterData" else empty end),
+    (if same_json($cur.filterData // {} | drop_added_tz($v.filterData // {}); $v.filterData // {}) | not then "filterData" else empty end),
     (if any(($v.preferences // {}) | to_entries[]; . as $e | cur_prefs($cur)[$e.key] != $e.value) then "preferences" else empty end) ];
 ( [ $m.views[] | sub_json | . as $v
     | ([$t.views[] | select(.name == $v.name)] | sort_by(view_drift(.; $v) | length)) as $cands

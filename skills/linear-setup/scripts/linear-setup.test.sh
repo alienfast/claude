@@ -183,6 +183,10 @@ fi
 field=$(grep -oE 'workflowStateCreate|workflowStateUpdate|issueLabelCreate|issueLabelUpdate|customViewCreate|customViewUpdate|customViewDelete|viewPreferencesCreate|viewPreferencesUpdate|favoriteCreate|teamUpdate' <<<"$doc" | head -1)
 printf '%s\t%s\t%s\n' "$field" "$id" "$input" >> "$LINEAR_SHIM_LOG"
 edit() { local f="$1"; shift; jq "$@" "$f" > "$f.tmp" && mv "$f.tmp" "$f"; }
+# Linear stamps a timezone onto a relative-date comparator written through the API; store what it would store.
+case "$field" in customViewCreate|customViewUpdate)
+  input=$(jq -c 'if .filterData then .filterData |= walk(if type == "object" and any(.[]?; type == "string" and startswith("-P")) then . + {timezone: "America/Chicago"} else . end) else . end' <<<"$input") ;;
+esac
 case "$field" in
   teamUpdate) edit "$D/team.json" --argjson i "$input" '
       .data.teams.nodes[0] |= (
@@ -355,6 +359,21 @@ ck_has "T9 names workspace" "team 'ZZ' not found in workspace 'acme'" "$WORK/t9.
 # T10 missing model
 rc=$(run "$WORK/t10.out" check --team TT --profile tgt --model "$WORK/nope.json"); ck "T10 missing model exits 2" 2 "$rc"
 
+# T11 the stamped timezone on a relative-date comparator is not drift, so apply converges; a real change beside it still is
+MODEL_TZ="$WORK/model-tz.json"
+cat > "$MODEL_TZ" <<'JSON'
+{"source":{"organization":"basefund","team":"BF","teamName":"Product","exportedAt":"2026-01-01T00:00:00Z"},
+ "team":{},"states":[],"labels":[],
+ "views":[{"name":"${TEAM_NAME}: Recent","description":null,"icon":null,"color":null,
+   "filterData":{"and":[{"team":{"id":{"in":["${TEAM_ID}"]}}},{"createdAt":{"gte":"-P1D"}}]},"preferences":{},"favorite":false}],
+ "skipped":{"views":[]},"retired":{"views":[]}}
+JSON
+cp -R "$LINEAR_SHIM_FIX/tgt2" "$LINEAR_SHIM_FIX/tgt3"
+rc=$(run "$WORK/t11.out" apply --team TT --profile tgt3 --model "$MODEL_TZ"); ck "T11 apply converges despite the stamped timezone" 0 "$rc"
+ck "T11 the stored filter carries the stamp" '"America/Chicago"' "$(jq -c '.data.customViews.nodes[] | select(.name=="Ops: Recent") | .filterData.and[1].createdAt.timezone' "$LINEAR_SHIM_FIX/tgt3/views.json")"
+jq '(.data.customViews.nodes[] | select(.name=="Ops: Recent") | .filterData.and[1].createdAt.gte) = "-P2D"' "$LINEAR_SHIM_FIX/tgt3/views.json" > "$WORK/v.tmp" && mv "$WORK/v.tmp" "$LINEAR_SHIM_FIX/tgt3/views.json"
+rc=$(run "$WORK/t11b.out" check --team TT --profile tgt3 --model "$MODEL_TZ"); ck "T11b a real change beside the stamp is drift" 1 "$rc"
+ck_re  "T11b names filterData" 'VIEW +update +  Ops: Recent +— filterData$' "$WORK/t11b.out"
 
 echo "linear-setup.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

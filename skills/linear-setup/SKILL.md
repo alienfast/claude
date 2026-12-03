@@ -140,7 +140,9 @@ retire from, and the export after it retires whatever the hand edit added that B
   name and flag the renamed one as `extra`; rename it back or delete the extra. Renaming a view on BF retires the old
   name at the next export, so apply deletes the old-named view on every target and creates the new one.
 - **`filterData` is stored verbatim** (byte-identical round-trip, measured), so a `filterData` drift row is a real
-  difference, not API normalization.
+  difference, not API normalization. The one exception: Linear stamps a `timezone` (the API user's) onto a
+  relative-date comparator such as `createdAt gte -P1D` written through the API, which a UI-made view on BF lacks; the
+  check ignores a `timezone` the model does not name.
 - **This is provisioning, not migration.** It never moves issues, deletes a state or a label, or touches members,
   cycles, or templates; its one deletion is a retired view. A team that already has issues in `Todo` needs the `rename`, not a new `Planned`.
 - **Tests**: `scripts/linear-setup.test.sh` runs the script against a stateful `linear-cli` shim and is wired into
